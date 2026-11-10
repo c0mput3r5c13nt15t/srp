@@ -1,7 +1,9 @@
-use log::info;
+use anyhow::Result;
+use log::{LevelFilter, debug, info};
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{ClientConfig, Connection, Endpoint};
-use shared::{ClientConfigRequest, Protocol, ServerConfigResponse};
+use shared::{GatewayConfigResponse, Protocol, ProxyConfigRequest};
+use std::path::Path;
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
@@ -18,22 +20,21 @@ mod proxy_tcp;
 use proxy_tcp::proxy_tcp_stream;
 
 mod proxy_udp;
-mod healthchecks;
 use proxy_udp::proxy_udp_stream;
-use crate::healthchecks::healthcheck_client;
 
-async fn configure_server(
-    connection: Connection,
-    request: ClientConfigRequest,
-) -> anyhow::Result<()> {
+async fn configure_server(connection: Connection, request: ProxyConfigRequest) -> Result<()> {
     let (mut send, mut recv) = connection.open_bi().await?;
 
     let request_bytes = serde_json::to_vec(&request)?;
+
+    debug!("sending config request to gateway: '{:?}'", request_bytes);
     send.write_all(&request_bytes).await?;
     send.finish()?;
 
     let response_bytes = recv.read_to_end(MAX_MSG_SIZE).await?;
-    let response: ServerConfigResponse = serde_json::from_slice(&response_bytes)?;
+    let response: GatewayConfigResponse = serde_json::from_slice(&response_bytes)?;
+
+    debug!("received response {:?} from gateway", response);
 
     if response.success {
         Ok(())
@@ -46,12 +47,12 @@ async fn configure_server(
     }
 }
 
-pub async fn run_client(
-    server_socket: SocketAddr,
-    endpoint_socket: SocketAddr,
-    config_request: ClientConfigRequest,
+pub async fn run_proxy(
+    gateway_socket: SocketAddr,
+    app_socket: SocketAddr,
+    config_request: ProxyConfigRequest,
     shutdown: CancellationToken,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     let mut endpoint = Endpoint::client(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))?;
 
     rustls::crypto::ring::default_provider()
@@ -67,15 +68,17 @@ pub async fn run_client(
 
     endpoint.set_default_client_config(client_config);
 
-    info!("connecting to {}", server_socket);
+    info!("connecting to {}", gateway_socket);
 
-    let connection = endpoint.connect(server_socket, "localhost")?.await?;
+    let connection = endpoint.connect(gateway_socket, "localhost")?.await?;
 
     info!("connected to {}", connection.remote_address());
 
+    info!("configuring gateway via config request");
+
     configure_server(connection.clone(), config_request).await?;
 
-    info!("server configuration succeeded");
+    info!("gateway configuration succeeded");
 
     tokio::select! {
         _ = shutdown.cancelled() => {
@@ -86,10 +89,10 @@ pub async fn run_client(
         res = async {
             match config_request.protocol {
                 Protocol::Udp => {
-                    proxy_udp_stream(connection.clone(), endpoint_socket, shutdown.clone()).await
+                    proxy_udp_stream(connection.clone(), app_socket, shutdown.clone()).await
                 }
                 Protocol::Tcp => {
-                    proxy_tcp_stream(connection.clone(), endpoint_socket, shutdown.clone()).await
+                    proxy_tcp_stream(connection.clone(), app_socket, shutdown.clone()).await
                 }
             }
         } => {
@@ -103,47 +106,54 @@ pub async fn run_client(
 
 #[tokio::main]
 async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>> {
-    shared::logger::init().unwrap();
-
+    // Parse Arguments
     let args = shared::Args::parse_args();
-    let config = shared::config::parse_client_config(&args.config);
+    let stdout_logging_level_filter = match shared::logging::stdout_log_level_filter_from_arguments(
+        args.quiet,
+        args.verbose,
+        args.debug,
+    ) {
+        Ok(level) => level,
+        Err(err) => {
+            eprintln!("Error: {err}");
+            LevelFilter::Warn
+        }
+    };
+    let config = shared::config::parse_proxy_config(&args.config);
 
-    let hc = healthcheck_client::new(
-        "http://pls.config.me",
-        "uuid here pls"
+    // Enable logging
+    if let Some(logging_config) = config.logging {
+        shared::logging::init(
+            stdout_logging_level_filter,
+            Some(Path::new(&logging_config.log_file)),
+            logging_config.log_level,
+        )
+        .unwrap();
+    } else {
+        shared::logging::init(stdout_logging_level_filter, None, None).unwrap();
+    }
+
+    // Setup networking
+    let gateway_socket = SocketAddr::new(
+        IpAddr::V4(config.proxy.gateway_addr),
+        config.proxy.gateway_port,
     );
-    hc.start().await.ok();
-
-    let server_socket = SocketAddr::new(
-        IpAddr::V4(config.client.server_addr),
-        config.client.server_port,
-    );
-
-    let endpoint_socket = SocketAddr::new(
-        IpAddr::V4(config.client.endpoint_addr),
-        config.client.endpoint_port,
-    );
-
-    let config_request = ClientConfigRequest {
-        expose_addr: config.client.expose_addr,
-        expose_port: config.client.expose_port,
-        protocol: config.client.protocol,
+    let app_socket = SocketAddr::new(IpAddr::V4(config.proxy.app_addr), config.proxy.app_port);
+    let config_request = ProxyConfigRequest {
+        expose_addr: config.proxy.expose_addr,
+        expose_port: config.proxy.expose_port,
+        protocol: config.proxy.protocol,
     };
 
-    
-
+    //
     let shutdown = CancellationToken::new();
     let shutdown_clone = shutdown.clone();
-
     tokio::spawn(async move {
         let _ = signal::ctrl_c().await;
         info!("ctrl+c received");
         shutdown_clone.cancel();
     });
 
-    run_client(server_socket, endpoint_socket, config_request, shutdown).await?;
-
-    hc.stop().await.ok();
-
+    run_proxy(gateway_socket, app_socket, config_request, shutdown).await?;
     Ok(())
 }
