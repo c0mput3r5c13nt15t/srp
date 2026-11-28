@@ -12,3 +12,7 @@ anyhow = "1.0.102"
 fern = "0.7.1"
 humantime = "2.4.0"
 thiserror = "2.0.21"
+reqwest = "0.13.5"
+tracing = "0.1.44"
+tokio = "1.52.1"
+uuid = { version = "1.29.3", features = ["v4"] }
