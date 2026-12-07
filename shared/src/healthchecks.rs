@@ -53,7 +53,10 @@ pub async fn ping(
             None => client.get(&url)
         };
         match req.send().await.and_then(|r| r.error_for_status()) {
-            Ok(_) => return,
+            Ok(_) => {
+                debug!("healthcheck ping {kind:?} sent");
+                return;
+            },
             Err(e) => {
                 warn!("healthcheck ping {kind:?} failed (attempt {attempt}/{MAX_ATTEMPTS}): {e}");
                 if attempt < MAX_ATTEMPTS {

@@ -53,6 +53,7 @@ impl GatewayConfigResponse {
 pub struct GatewayConfig {
     pub gateway: Gateway,
     pub logging: Option<Logging>,
+    pub healthchecks: Option<Healthcheck>,
 }
 
 #[derive(Deserialize)]
@@ -66,6 +67,7 @@ pub struct Gateway {
 pub struct ProxyConfig {
     pub proxy: Proxy,
     pub logging: Option<Logging>,
+    pub healthchecks: Option<Healthcheck>,
 }
 
 #[derive(Deserialize)]
