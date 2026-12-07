@@ -1,8 +1,15 @@
 use std::time::Duration;
-use uuid::Uuid;
+use log::{debug, warn};
+use tokio::task::JoinHandle;
+use tokio_util::sync::CancellationToken;
+use crate::Healthcheck;
+const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
+const MAX_ATTEMPTS: u64 = 3;
+pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(60);
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Debug)]
 pub enum Ping{
+    Start,
     Success,
     Fail,
     Log,
@@ -10,34 +17,37 @@ pub enum Ping{
 
 fn suffix(kind: Ping) -> &'static str {
     match kind{
+        Ping::Start => "/start",
         Ping::Success => "",
         Ping::Fail => "/fail",
         Ping::Log => "/log",
     }
 }
 
+fn interval(config: &Healthcheck) -> Duration {
+    config
+        .interval
+        .map(Duration::from_secs)
+        .unwrap_or(DEFAULT_INTERVAL)
+}
+
 pub fn client_build() -> reqwest::Client{
     reqwest::Client::builder()
-        .timeout(Duration::from_secs(10))
+        .timeout(HTTP_TIMEOUT)
         .build()
         .expect("failed to build http client")
 }
 
-pub fn url_from_env() -> Option<String>{
-    std::env::var("HEALTHCHECKS_URL").ok()
-}
-
 pub async fn ping(
     client: &reqwest::Client,
-    base_url: Option<&str>,
+    config: Option<&Healthcheck>,
     kind: Ping,
-    rid: Uuid,
     body: Option<&str>
 ) {
-    let Some(base) = base_url else { return };
-    let url = format!("{}{}?rid={rid}", base.trim_end_matches('/'), suffix(kind));
+    let Some(config) = config else { return };
+    let url = format!("{}{}", config.url, suffix(kind));
 
-    for attempt in 1..=3u64 {
+    for attempt in 1..=MAX_ATTEMPTS {
         let req = match body {
             Some(b) => client.post(&url).body(b.to_owned()),
             None => client.get(&url)
@@ -45,10 +55,28 @@ pub async fn ping(
         match req.send().await.and_then(|r| r.error_for_status()) {
             Ok(_) => return,
             Err(e) => {
-                tracing::warn!(attempt, error = %e, "healthcheck ping failed");
-                tokio::time::sleep(Duration::from_secs(attempt)).await;
+                warn!("healthcheck ping {kind:?} failed (attempt {attempt}/{MAX_ATTEMPTS}): {e}");
+                if attempt < MAX_ATTEMPTS {
+                    tokio::time::sleep(Duration::from_secs(attempt)).await;
+                }
             }
         }
     }
 }
 
+pub fn spawn_heartbeat(
+    client: reqwest::Client,
+    config: Option<Healthcheck>,
+    shutdown: CancellationToken,
+) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let Some(config) = config else { return };
+        let mut ticker = tokio::time::interval(interval(&config));
+        loop {
+            tokio::select! {
+                _ = shutdown.cancelled() => break,
+                _ = ticker.tick() => ping(&client, Some(&config), Ping::Success, None).await,
+            }
+        }
+    })
+}

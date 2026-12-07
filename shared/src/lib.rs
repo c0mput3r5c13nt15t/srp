@@ -2,7 +2,7 @@ pub mod config;
 pub mod errors;
 pub mod logging;
 pub mod proxy_udp;
-mod healthchecks;
+pub mod healthchecks;
 
 use clap::Parser;
 use log::LevelFilter;
@@ -83,6 +83,12 @@ pub struct Proxy {
 pub struct Logging {
     pub log_file: String,
     pub log_level: Option<LevelFilter>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Healthcheck {
+    pub url: String,
+    pub interval: Option<u64>,
 }
 
 #[derive(Parser, Debug)]
