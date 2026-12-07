@@ -67,6 +67,18 @@ pub async fn ping(
     }
 }
 
+pub async fn spawn_fail(
+    client: &reqwest::Client,
+    config: Option<&Healthcheck>,
+    msg: impl Into<String>,
+) {
+    let msg = msg.into();
+    let Some(config) = config.cloned() else { return };
+    let client = client.clone();
+
+    tokio::spawn(async move { ping(&client, Some(&config), Ping::Fail, Some(&msg)).await });
+}
+
 pub fn spawn_heartbeat(
     client: reqwest::Client,
     config: Option<Healthcheck>,
