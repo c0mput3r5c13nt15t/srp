@@ -7,7 +7,6 @@ use shared::{
     GatewayConfigResponse, Protocol, ProxyConfigRequest,
     healthchecks::{self, Ping},
 };
-use std::path::Path;
 use std::{
     fs::File,
     io::Read,
@@ -228,7 +227,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>
         gateway_socket,
         app_socket,
         config_request,
-        shutdown,
+        shutdown.clone(),
         signing_key,
         config.proxy.name,
     )

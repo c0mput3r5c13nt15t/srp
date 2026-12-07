@@ -333,7 +333,7 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
     let heartbeat =
         healthchecks::spawn_heartbeat(hc_client.clone(), hc_config.clone(), shutdown.clone());
 
-    let result = run_gateway(bind_socket, shutdown, config.gateway.pubkeys).await;
+    let result = run_gateway(bind_socket, shutdown.clone(), config.gateway.pubkeys).await;
 
     //shutdown heartbeat before sending final ping
     shutdown.cancel();
