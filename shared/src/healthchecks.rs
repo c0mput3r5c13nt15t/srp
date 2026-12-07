@@ -54,11 +54,11 @@ pub async fn ping(
         };
         match req.send().await.and_then(|r| r.error_for_status()) {
             Ok(_) => {
-                debug!("healthcheck ping {kind:?} sent");
+                debug!("healthchecks ping {kind:?} sent");
                 return;
             }
             Err(e) => {
-                warn!("healthcheck ping {kind:?} failed (attempt {attempt}/{MAX_ATTEMPTS}): {e}");
+                warn!("healthchecks ping {kind:?} failed (attempt {attempt}/{MAX_ATTEMPTS}): {e}");
                 if attempt < MAX_ATTEMPTS {
                     tokio::time::sleep(Duration::from_secs(attempt)).await;
                 }
@@ -73,6 +73,7 @@ pub fn spawn_heartbeat(
     shutdown: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
+        debug!("spawn healthchecks heartbeat");
         let Some(config) = config else { return };
         let mut ticker = tokio::time::interval(interval(&config));
         loop {

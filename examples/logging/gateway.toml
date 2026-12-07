@@ -8,3 +8,4 @@ bind_port = 7000
 [logging]
 log_file = "./gateway.log"
 log_level = "INFO"
+
