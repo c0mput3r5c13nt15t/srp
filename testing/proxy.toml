@@ -6,3 +6,7 @@ app_port=80
 expose_addr="0.0.0.0"
 expose_port=8080
 protocol="tcp"
+
+[healthchecks]
+url="https://<url>/<uuid-proxy>"
+interval=60

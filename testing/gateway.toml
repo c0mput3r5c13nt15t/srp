@@ -1,3 +1,7 @@
 [gateway]
 bind_addr="172.25.0.2"
 bind_port=7000
+
+[healthchecks]
+url="https://<url>/<uuid-gateway>"
+interval=60
