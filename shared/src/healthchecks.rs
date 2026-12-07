@@ -1,14 +1,14 @@
-use std::time::Duration;
+use crate::Healthcheck;
 use log::{debug, warn};
+use std::time::Duration;
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
-use crate::Healthcheck;
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ATTEMPTS: u64 = 3;
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(60);
 
 #[derive(Clone, Copy, Debug)]
-pub enum Ping{
+pub enum Ping {
     Start,
     Success,
     Fail,
@@ -16,7 +16,7 @@ pub enum Ping{
 }
 
 fn suffix(kind: Ping) -> &'static str {
-    match kind{
+    match kind {
         Ping::Start => "/start",
         Ping::Success => "",
         Ping::Fail => "/fail",
@@ -31,7 +31,7 @@ fn interval(config: &Healthcheck) -> Duration {
         .unwrap_or(DEFAULT_INTERVAL)
 }
 
-pub fn client_build() -> reqwest::Client{
+pub fn client_build() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(HTTP_TIMEOUT)
         .build()
@@ -42,7 +42,7 @@ pub async fn ping(
     client: &reqwest::Client,
     config: Option<&Healthcheck>,
     kind: Ping,
-    body: Option<&str>
+    body: Option<&str>,
 ) {
     let Some(config) = config else { return };
     let url = format!("{}{}", config.url, suffix(kind));
@@ -50,13 +50,13 @@ pub async fn ping(
     for attempt in 1..=MAX_ATTEMPTS {
         let req = match body {
             Some(b) => client.post(&url).body(b.to_owned()),
-            None => client.get(&url)
+            None => client.get(&url),
         };
         match req.send().await.and_then(|r| r.error_for_status()) {
             Ok(_) => {
                 debug!("healthcheck ping {kind:?} sent");
                 return;
-            },
+            }
             Err(e) => {
                 warn!("healthcheck ping {kind:?} failed (attempt {attempt}/{MAX_ATTEMPTS}): {e}");
                 if attempt < MAX_ATTEMPTS {

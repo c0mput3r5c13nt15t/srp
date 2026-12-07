@@ -3,7 +3,10 @@ use ed25519_dalek::{Signature, Signer, SigningKey, pkcs8::DecodePrivateKey};
 use log::{LevelFilter, debug, info};
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{ClientConfig, Connection, Endpoint};
-use shared::{healthchecks::{self, Ping}, GatewayConfigResponse, Protocol, ProxyConfigRequest};
+use shared::{
+    GatewayConfigResponse, Protocol, ProxyConfigRequest,
+    healthchecks::{self, Ping},
+};
 use std::path::Path;
 use std::{
     fs::File,
@@ -218,23 +221,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync + 'static>
         shutdown_clone.cancel();
     });
 
-    let heartbeat = healthchecks::spawn_heartbeat(hc_client.clone(), hc_config.clone(), shutdown.clone());
+    let heartbeat =
+        healthchecks::spawn_heartbeat(hc_client.clone(), hc_config.clone(), shutdown.clone());
 
-    let result =     run_proxy(
+    let result = run_proxy(
         gateway_socket,
         app_socket,
         config_request,
         shutdown,
         signing_key,
         config.proxy.name,
-    ).await;
+    )
+    .await;
 
     shutdown.cancel();
     let _ = heartbeat.await;
 
     match &result {
         Ok(()) => {
-            healthchecks::ping(&hc_client, hc_config.as_ref(), Ping::Log, Some("proxy stopped")).await
+            healthchecks::ping(
+                &hc_client,
+                hc_config.as_ref(),
+                Ping::Log,
+                Some("proxy stopped"),
+            )
+            .await
         }
         Err(e) => {
             let msg = format!("proxy failed: {e:#}");

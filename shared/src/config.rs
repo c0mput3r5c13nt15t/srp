@@ -1,8 +1,8 @@
 use std::fs;
 use std::io;
 
-use crate::{Healthcheck, ProxyConfig};
 use crate::GatewayConfig;
+use crate::{Healthcheck, ProxyConfig};
 
 fn read_file(file_name: &str) -> io::Result<String> {
     let content = fs::read_to_string(file_name)?;
@@ -25,10 +25,13 @@ pub fn resolve_healthchecks(from_file: Option<Healthcheck>) -> Option<Healthchec
         std::env::var("HEALTHCHECKS_URL")
             .ok()
             .filter(|url| !url.trim().is_empty())
-            .map(|url| Healthcheck { url, interval: None })
+            .map(|url| Healthcheck {
+                url,
+                interval: None,
+            })
     })?;
 
-    Some(Healthcheck{
+    Some(Healthcheck {
         url: config.url.trim().trim_end_matches("/").to_owned(),
         interval: config.interval,
     })

@@ -1,8 +1,8 @@
 pub mod config;
 pub mod errors;
+pub mod healthchecks;
 pub mod logging;
 pub mod proxy_udp;
-pub mod healthchecks;
 
 use clap::Parser;
 use log::LevelFilter;

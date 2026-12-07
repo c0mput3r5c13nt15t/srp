@@ -5,8 +5,11 @@ use ed25519_dalek::{
 use log::{LevelFilter, debug, error, info, warn};
 use port_check::is_local_port_free;
 use quinn::Connection;
-use shared::{GatewayConfigResponse, MAX_CONFIG_SIZE, NONCE_SIZE, Protocol, ProxyConfigRequest, healthchecks::{self, Ping}};
 use rand::Rng;
+use shared::{
+    GatewayConfigResponse, MAX_CONFIG_SIZE, NONCE_SIZE, Protocol, ProxyConfigRequest,
+    healthchecks::{self, Ping},
+};
 use std::{
     fs::File,
     io::Read,
@@ -327,9 +330,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         shutdown_clone.cancel();
     });
 
-    let heartbeat = healthchecks::spawn_heartbeat(hc_client.clone(), hc_config.clone(), shutdown.clone());
+    let heartbeat =
+        healthchecks::spawn_heartbeat(hc_client.clone(), hc_config.clone(), shutdown.clone());
 
-    let result= run_gateway(bind_socket, shutdown, config.gateway.pubkeys).await;
+    let result = run_gateway(bind_socket, shutdown, config.gateway.pubkeys).await;
 
     //shutdown heartbeat before sending final ping
     shutdown.cancel();
@@ -337,7 +341,13 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
 
     match &result {
         Ok(()) => {
-            healthchecks::ping(&hc_client, hc_config.as_ref(), Ping::Log, Some("gateway stopped")).await
+            healthchecks::ping(
+                &hc_client,
+                hc_config.as_ref(),
+                Ping::Log,
+                Some("gateway stopped"),
+            )
+            .await
         }
         Err(e) => {
             let msg = format!("gateway failed: {e:#}");
