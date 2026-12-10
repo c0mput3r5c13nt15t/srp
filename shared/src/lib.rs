@@ -1,5 +1,6 @@
 pub mod config;
 pub mod errors;
+pub mod healthchecks;
 pub mod logging;
 pub mod proxy_udp;
 
@@ -54,6 +55,7 @@ impl GatewayConfigResponse {
 pub struct GatewayConfig {
     pub gateway: Gateway,
     pub logging: Option<Logging>,
+    pub healthchecks: Option<Healthcheck>,
 }
 
 #[derive(Deserialize)]
@@ -68,6 +70,7 @@ pub struct Gateway {
 pub struct ProxyConfig {
     pub proxy: Proxy,
     pub logging: Option<Logging>,
+    pub healthchecks: Option<Healthcheck>,
 }
 
 #[derive(Deserialize)]
@@ -87,6 +90,12 @@ pub struct Proxy {
 pub struct Logging {
     pub log_file: String,
     pub log_level: Option<LevelFilter>,
+}
+
+#[derive(Deserialize, Clone, Debug)]
+pub struct Healthcheck {
+    pub url: String,
+    pub interval: Option<u64>,
 }
 
 #[derive(Parser, Debug)]

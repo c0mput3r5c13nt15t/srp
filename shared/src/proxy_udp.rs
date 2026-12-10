@@ -1,4 +1,4 @@
-use anyhow::{Result, Context};
+use anyhow::{Context, Result};
 
 pub const UDP_BUFFER_SIZE_BYTES: usize = 65_507;
 

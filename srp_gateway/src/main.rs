@@ -6,15 +6,18 @@ use log::{LevelFilter, debug, error, info, warn};
 use port_check::is_local_port_free;
 use quinn::Connection;
 use rand::Rng;
-use shared::{GatewayConfigResponse, MAX_CONFIG_SIZE, NONCE_SIZE, Protocol, ProxyConfigRequest};
+use shared::{
+    GatewayConfigResponse, MAX_CONFIG_SIZE, NONCE_SIZE, Protocol, ProxyConfigRequest,
+    healthchecks::{self, Ping},
+};
 use std::{
     fs::File,
     io::Read,
     net::{IpAddr, SocketAddr},
     path::Path,
 };
-use tokio::io::AsyncReadExt;
 use tokio::{
+    io::AsyncReadExt,
     net::{TcpListener, UdpSocket},
     signal,
     task::JoinSet,
@@ -314,6 +317,10 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         config.gateway.bind_port,
     );
 
+    // Setup healthchecks
+    let hc_client = healthchecks::client_build();
+    let hc_config = config.healthchecks;
+
     //
     let shutdown = CancellationToken::new();
     let shutdown_clone = shutdown.clone();
@@ -323,6 +330,31 @@ async fn main() -> Result<(), Box<dyn std::error::Error + Send + Sync>> {
         shutdown_clone.cancel();
     });
 
-    run_gateway(bind_socket, shutdown, config.gateway.pubkeys).await?;
+    let heartbeat =
+        healthchecks::spawn_heartbeat(hc_client.clone(), hc_config.clone(), shutdown.clone());
+
+    let result = run_gateway(bind_socket, shutdown.clone(), config.gateway.pubkeys).await;
+
+    //shutdown heartbeat before sending final ping
+    shutdown.cancel();
+    let _ = heartbeat.await;
+
+    match &result {
+        Ok(()) => {
+            healthchecks::ping(
+                &hc_client,
+                hc_config.as_ref(),
+                Ping::Log,
+                Some("gateway stopped"),
+            )
+            .await
+        }
+        Err(e) => {
+            let msg = format!("gateway failed: {e:#}");
+            healthchecks::ping(&hc_client, hc_config.as_ref(), Ping::Fail, Some(&msg)).await
+        }
+    }
+
+    result?;
     Ok(())
 }
