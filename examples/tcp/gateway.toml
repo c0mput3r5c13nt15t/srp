@@ -6,5 +6,5 @@ bind_port = 7000
 "tcp_proxy" = "./examples/keys/sample_pubkey_tcp.pem"
 
 [healthchecks]
-url = "https://hc-ping.com/8f801543-bc46-458e-a170-5c886e5c7edb"
+url = "https://<host>/<uuid>"
 interval = 60

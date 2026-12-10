@@ -10,5 +10,5 @@ protocol = "tcp"
 private_key = "./examples/keys/sample_privkey_udp.pem"
 
 [healthchecks]
-url = "https://<url>/<uuid-proxy>"
+url = "https://<url>/<uuid>"
 interval = 60

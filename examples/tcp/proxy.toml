@@ -10,5 +10,5 @@ protocol = "tcp"
 private_key = "./examples/keys/sample_privkey_tcp.pem"
 
 [healthchecks]
-url = "https://hc-ping.com/3c3365ff-96b0-45a2-bc79-5de446a3e7cc"
+url = "https://<host>/<uuid>"
 interval = 60
