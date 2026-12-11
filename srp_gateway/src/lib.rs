@@ -43,8 +43,8 @@ mod endpoint;
 mod forward_tcp;
 mod forward_udp;
 
-pub use auth::AuthError;
-use auth::authenticate_proxy;
+pub use auth::{AuthError, KeyError};
+use auth::{KeyStore, authenticate_proxy};
 use endpoint::make_gateway_endpoint;
 use forward_tcp::forward_tcp;
 use forward_udp::forward_udp;
@@ -66,6 +66,9 @@ pub enum GatewayError {
 
     #[error("cannot determine local address of QUIC endpoint")]
     LocalAddr(#[source] std::io::Error),
+
+    #[error("cannot load proxy public keys")]
+    Keys(#[from] KeyError),
 }
 
 /// Errors in the handshake with a single proxy. They end that proxy's
@@ -88,16 +91,18 @@ enum HandshakeError {
 /// bind to port 0 and query the actual address with [`Gateway::local_addr`].
 pub struct Gateway {
     endpoint: Endpoint,
-    pubkeys: Arc<PublicKeys>,
+    keys: Arc<KeyStore>,
 }
 
 impl Gateway {
-    /// Bind the QUIC endpoint the proxies connect to.
+    /// Load the proxies' public keys and bind the QUIC endpoint the proxies
+    /// connect to.
     pub fn bind(bind_addr: SocketAddr, pubkeys: PublicKeys) -> Result<Self, GatewayError> {
+        let keys = KeyStore::load(&pubkeys)?;
         let (endpoint, _cert) = make_gateway_endpoint(bind_addr)?;
         Ok(Self {
             endpoint,
-            pubkeys: Arc::new(pubkeys),
+            keys: Arc::new(keys),
         })
     }
 
@@ -122,11 +127,11 @@ impl Gateway {
                     let Some(incoming) = incoming else {
                         break;
                     };
-                    let pubkeys = Arc::clone(&self.pubkeys);
+                    let keys = Arc::clone(&self.keys);
                     let shutdown = shutdown.clone();
                     tasks.spawn(async move {
                         match incoming.await {
-                            Ok(connection) => serve_proxy(connection, &pubkeys, shutdown).await,
+                            Ok(connection) => serve_proxy(connection, &keys, shutdown).await,
                             Err(e) => error!("connection failed: {e}"),
                         }
                     });
@@ -147,10 +152,10 @@ impl Gateway {
 
 /// Serve one connected proxy: handshake, then forward traffic until the
 /// tunnel closes or `shutdown` is cancelled.
-async fn serve_proxy(connection: Connection, pubkeys: &PublicKeys, shutdown: CancellationToken) {
+async fn serve_proxy(connection: Connection, keys: &KeyStore, shutdown: CancellationToken) {
     info!("connection from {}", connection.remote_address());
 
-    let config = match handshake(&connection, pubkeys).await {
+    let config = match handshake(&connection, keys).await {
         Ok(config) => config,
         Err(e) => {
             warn!("{}", shared::service::error_chain(&e));
@@ -193,10 +198,10 @@ async fn serve_proxy(connection: Connection, pubkeys: &PublicKeys, shutdown: Can
 /// freshly connected proxy.
 async fn handshake(
     connection: &Connection,
-    pubkeys: &PublicKeys,
+    keys: &KeyStore,
 ) -> Result<ProxyConfigRequest, HandshakeError> {
     let (mut send, mut recv) = connection.accept_bi().await?;
-    let name = authenticate_proxy(&mut recv, &mut send, pubkeys).await?;
+    let name = authenticate_proxy(&mut recv, &mut send, keys).await?;
     info!(
         "proxy {name} at {} authenticated",
         connection.remote_address()
