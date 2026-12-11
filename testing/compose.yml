@@ -1,3 +1,16 @@
+# End-to-end setup: client (host) -> gateway -> proxies -> applications.
+#
+#   host:8080/tcp, host:8081/udp
+#        |
+#   srp_gateway 172.25.0.2 ── "internet" ── srp_proxy     172.25.0.3 ── "home" ── app (Caddy)  172.26.0.4:80
+#                                         srp_proxy_udp 172.25.0.4             udp_echo     172.26.0.5:5353
+#
+# Usage: docker compose up --build
+#        curl http://127.0.0.1:8080/        # -> "Caddy HTTP Server"
+#        echo hi | nc -u -w1 127.0.0.1 8081 # -> "hi"
+#
+# testing/netns-e2e.sh runs the same configs without Docker (and in CI).
+
 services:
   srp_gateway:
     build:
@@ -6,6 +19,10 @@ services:
     container_name: srp_gateway
     volumes:
       - ./gateway.toml:/app/gateway.toml:ro
+    # The gateway opens the exposed ports (expose_port in the proxy configs).
+    ports:
+      - "127.0.0.1:8080:8080/tcp"
+      - "127.0.0.1:8081:8081/udp"
     networks:
       internet:
         ipv4_address: 172.25.0.2
@@ -20,13 +37,27 @@ services:
     depends_on:
       - srp_gateway
       - web
-    ports:
-      - "127.0.0.1:8080:8080"
     networks:
       internet:
         ipv4_address: 172.25.0.3
       home:
         ipv4_address: 172.26.0.3
+
+  srp_proxy_udp:
+    build:
+      context: ..
+      dockerfile: srp_proxy/Dockerfile
+    container_name: srp_proxy_udp
+    volumes:
+      - ./proxy-udp.toml:/app/proxy.toml:ro
+    depends_on:
+      - srp_gateway
+      - udp_echo
+    networks:
+      internet:
+        ipv4_address: 172.25.0.4
+      home:
+        ipv4_address: 172.26.0.6
 
   web:
     image: caddy
@@ -36,6 +67,16 @@ services:
     networks:
       home:
         ipv4_address: 172.26.0.4
+
+  udp_echo:
+    image: python:3-alpine
+    container_name: udp_echo
+    volumes:
+      - ./udp_echo.py:/udp_echo.py:ro
+    command: ["python3", "/udp_echo.py", "0.0.0.0", "5353"]
+    networks:
+      home:
+        ipv4_address: 172.26.0.5
 
 networks:
   internet:

@@ -4,7 +4,4 @@ bind_port = 7000
 
 [gateway.pubkeys]
 "tcp_proxy" = "./examples/keys/sample_pubkey_tcp.pem"
-
-[healthchecks]
-url = "https://<url>/<uuid>"
-interval = 60
+"udp_proxy" = "./examples/keys/sample_pubkey_udp.pem"

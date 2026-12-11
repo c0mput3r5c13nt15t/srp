@@ -4,11 +4,14 @@
 #  SPDX-License-Identifier: AGPL-3.0-or-later
 #
 # End-to-end test of the real binaries across separate network namespaces.
-# The topology mirrors testing/compose.yml, but needs no Docker and no root
-# (it uses unprivileged user namespaces; in CI it runs under sudo):
+# It uses the same addresses and config files as testing/compose.yml
+# (gateway.toml, proxy.toml, proxy-udp.toml), but needs no Docker and no
+# root (unprivileged user namespaces; in CI it runs under sudo):
 #
-#   client, gateway ── 172.25.0.0/24 ── proxy ── 172.26.0.0/24 ── application
-#   (this namespace)    "internet"     (ns 2)    "home"           (ns 3)
+#   client, gateway ── 172.25.0.0/24 ── proxies ── 172.26.0.0/24 ── applications
+#   (this namespace)    "internet"      (ns 2)     "home"           (ns 3)
+#   172.25.0.2                          .25.0.3    .26.0.3           .26.0.4 (HTTP :80)
+#                                                                    .26.0.5 (UDP echo :5353)
 #
 # Checks TCP (HTTP via the tunnel) and UDP (echo via the tunnel).
 #
@@ -68,63 +71,31 @@ in_ns "$PROXY_NS" sh -c 'ip link set lo up && ip addr add 172.25.0.3/24 dev inet
 in_ns "$PROXY_NS" ip link add home0 type veth peer name home1
 in_ns "$PROXY_NS" ip link set home1 netns "$APP_NS"
 in_ns "$PROXY_NS" sh -c 'ip addr add 172.26.0.3/24 dev home0 && ip link set home0 up'
-in_ns "$APP_NS" sh -c 'ip link set lo up && ip addr add 172.26.0.4/24 dev home1 && ip link set home1 up'
+in_ns "$APP_NS" sh -c 'ip link set lo up && ip addr add 172.26.0.4/24 dev home1 && ip addr add 172.26.0.5/24 dev home1 && ip link set home1 up'
 
 # ------------------------------------------------------------ application
-step "starting applications (HTTP on 172.26.0.4:80, UDP echo on 172.26.0.4:5353)"
+step "starting applications (HTTP on 172.26.0.4:80, UDP echo on 172.26.0.5:5353)"
 mkdir "$WORK/www"
 echo "hello from the application" > "$WORK/www/index.html"
 in_ns "$APP_NS" python3 -m http.server 80 --bind 172.26.0.4 --directory "$WORK/www" \
     > "$WORK/app-http.log" 2>&1 &
 PIDS+=($!)
-in_ns "$APP_NS" python3 -c '
-import socket
-s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-s.bind(("172.26.0.4", 5353))
-while True:
-    data, peer = s.recvfrom(65535)
-    s.sendto(data, peer)
-' > "$WORK/app-udp.log" 2>&1 &
+in_ns "$APP_NS" python3 "$REPO/testing/udp_echo.py" 172.26.0.5 5353 > "$WORK/app-udp.log" 2>&1 &
 PIDS+=($!)
 
-# ---------------------------------------------------------------- configs
-cat > "$WORK/gateway.toml" <<EOF
-[gateway]
-bind_addr = "172.25.0.2"
-bind_port = 7000
-
-[gateway.pubkeys]
-"tcp_proxy" = "$REPO/examples/keys/sample_pubkey_tcp.pem"
-"udp_proxy" = "$REPO/examples/keys/sample_pubkey_udp.pem"
-EOF
-
-proxy_config() { # name protocol app_port expose_port
-    cat <<EOF
-[proxy]
-name = "$1"
-gateway_addr = "172.25.0.2"
-gateway_port = 7000
-app_addr = "172.26.0.4"
-app_port = $3
-expose_addr = "0.0.0.0"
-expose_port = $4
-protocol = "$2"
-private_key = "$REPO/examples/keys/sample_privkey_${2}.pem"
-EOF
-}
-proxy_config tcp_proxy tcp 80 8080 > "$WORK/proxy-tcp.toml"
-proxy_config udp_proxy udp 5353 8081 > "$WORK/proxy-udp.toml"
-
 # ---------------------------------------------------- gateway and proxies
-step "starting gateway on 172.25.0.2:7000"
-"$BIN_DIR/srp_gateway" -c "$WORK/gateway.toml" -d > "$WORK/gateway.log" 2>&1 &
+# The configs use paths relative to the repository root, like the Docker
+# images (WORKDIR /app).
+cd "$REPO"
+
+step "starting gateway on 172.25.0.2:7000 (testing/gateway.toml)"
+"$BIN_DIR/srp_gateway" -c testing/gateway.toml -d > "$WORK/gateway.log" 2>&1 &
 PIDS+=($!)
 sleep 0.5
 
-step "starting proxies in their own namespace"
-for proto in tcp udp; do
-    in_ns "$PROXY_NS" "$BIN_DIR/srp_proxy" -c "$WORK/proxy-$proto.toml" -d \
-        > "$WORK/proxy-$proto.log" 2>&1 &
+step "starting proxies in their own namespace (testing/proxy.toml, testing/proxy-udp.toml)"
+for config in proxy proxy-udp; do
+    in_ns "$PROXY_NS" "$BIN_DIR/srp_proxy" -c "testing/$config.toml" -d > "$WORK/$config.log" 2>&1 &
     PIDS+=($!)
 done
 
