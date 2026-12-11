@@ -29,7 +29,8 @@ use crate::{
     healthchecks::{self, Ping},
 };
 
-/// Run `service` until it returns or Ctrl+C is pressed.
+/// Run `service` until it returns or the process receives SIGINT (Ctrl+C) or
+/// SIGTERM.
 ///
 /// While it runs, a healthchecks heartbeat is sent if `healthchecks` is
 /// configured or the `HEALTHCHECKS_URL` environment variable is set. When it
@@ -48,11 +49,11 @@ where
     let healthchecks = config::resolve_healthchecks(healthchecks);
 
     let shutdown = CancellationToken::new();
-    let on_ctrl_c = shutdown.clone();
+    let on_signal = shutdown.clone();
     tokio::spawn(async move {
-        let _ = tokio::signal::ctrl_c().await;
-        info!("ctrl+c received");
-        on_ctrl_c.cancel();
+        let signal = shutdown_signal().await;
+        info!("{signal} received, shutting down");
+        on_signal.cancel();
     });
 
     let hc_client = healthchecks::client_build();
@@ -72,6 +73,31 @@ where
     healthchecks::ping(&hc_client, healthchecks.as_ref(), kind, Some(&msg)).await;
 
     result
+}
+
+/// Wait for Ctrl+C (SIGINT) or, on Unix, SIGTERM, which `systemctl stop` and
+/// `docker stop` send. Returns the name of the signal.
+async fn shutdown_signal() -> &'static str {
+    #[cfg(unix)]
+    {
+        use tokio::signal::unix::{SignalKind, signal};
+        match signal(SignalKind::terminate()) {
+            Ok(mut sigterm) => tokio::select! {
+                _ = tokio::signal::ctrl_c() => "SIGINT",
+                _ = sigterm.recv() => "SIGTERM",
+            },
+            Err(e) => {
+                log::warn!("cannot listen for SIGTERM: {e}");
+                let _ = tokio::signal::ctrl_c().await;
+                "SIGINT"
+            }
+        }
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = tokio::signal::ctrl_c().await;
+        "Ctrl+C"
+    }
 }
 
 /// `error: cause: root cause`, like anyhow's `{:#}`.

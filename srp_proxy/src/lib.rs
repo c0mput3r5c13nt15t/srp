@@ -122,14 +122,28 @@ pub async fn run_proxy(
     options: ProxyOptions,
     shutdown: CancellationToken,
 ) -> Result<(), ProxyError> {
-    let (endpoint, connection) = connect(options.gateway).await?;
+    let setup = async {
+        let (endpoint, connection) = connect(options.gateway).await?;
 
-    authenticate_to_gateway(&connection, &options.signing_key, &options.name).await?;
-    info!("successfully authenticated to gateway");
+        authenticate_to_gateway(&connection, &options.signing_key, &options.name).await?;
+        info!("successfully authenticated to gateway");
 
-    info!("configuring gateway via config request");
-    configure_gateway(&connection, &options.request).await?;
-    info!("gateway configuration succeeded");
+        info!("configuring gateway via config request");
+        configure_gateway(&connection, &options.request).await?;
+        info!("gateway configuration succeeded");
+        Ok::<_, ProxyError>((endpoint, connection))
+    };
+
+    // Connecting to an unreachable gateway only times out after the QUIC
+    // idle timeout (30 s): don't make a shutdown wait for that (BUG-17).
+    // Dropping `setup` closes the connection if there is one.
+    let (endpoint, connection) = tokio::select! {
+        _ = shutdown.cancelled() => {
+            info!("shutdown before the tunnel was established");
+            return Ok(());
+        }
+        res = setup => res?,
+    };
 
     tokio::select! {
         _ = shutdown.cancelled() => {
