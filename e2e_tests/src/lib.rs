@@ -37,6 +37,7 @@ use anyhow::{Context, Result};
 use ed25519_dalek::{SigningKey, pkcs8::DecodePrivateKey};
 use shared::protocol::{Protocol, ProxyConfigRequest};
 use srp_gateway::Gateway;
+use srp_proxy::{ProxyOptions, run_proxy};
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::{TcpListener, TcpStream, UdpSocket},
@@ -112,18 +113,15 @@ pub struct TestGateway {
 }
 
 pub fn start_gateway() -> TestGateway {
-    let mut pubkeys = toml::Table::new();
-    for key in [SampleKey::Tcp, SampleKey::Udp] {
-        pubkeys.insert(
-            key.proxy_name().to_owned(),
-            toml::Value::String(key.public_key_path().to_string_lossy().into_owned()),
-        );
-    }
+    let pubkeys = [SampleKey::Tcp, SampleKey::Udp]
+        .map(|key| (key.proxy_name().to_owned(), key.public_key_path()))
+        .into();
 
     let gateway = Gateway::bind(SocketAddr::from((LOCALHOST, 0)), pubkeys).expect("bind gateway");
     let addr = gateway.local_addr().expect("gateway address");
     let shutdown = CancellationToken::new();
-    let handle = tokio::spawn(gateway.run(shutdown.clone()));
+    let run = gateway.run(shutdown.clone());
+    let handle = tokio::spawn(async move { Ok(run.await?) });
 
     TestGateway {
         addr,
@@ -159,19 +157,18 @@ pub fn spawn_proxy(
     spec: &ProxySpec,
     shutdown: CancellationToken,
 ) -> JoinHandle<Result<()>> {
-    let request = ProxyConfigRequest {
-        expose_addr: LOCALHOST,
-        expose_port: spec.expose_port,
-        protocol: spec.protocol,
-    };
-    tokio::spawn(srp_proxy::run_proxy(
+    let options = ProxyOptions {
+        name: spec.name.clone(),
+        signing_key: spec.key.signing_key(),
         gateway,
-        spec.app,
-        request,
-        shutdown,
-        spec.key.signing_key(),
-        spec.name.clone(),
-    ))
+        app: spec.app,
+        request: ProxyConfigRequest {
+            expose_addr: LOCALHOST,
+            expose_port: spec.expose_port,
+            protocol: spec.protocol,
+        },
+    };
+    tokio::spawn(async move { Ok(run_proxy(options, shutdown).await?) })
 }
 
 /// Run a proxy and wait for it to give up, e.g. because it was rejected.

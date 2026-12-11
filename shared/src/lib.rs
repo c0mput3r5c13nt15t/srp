@@ -16,106 +16,14 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+//! Code shared by `srp_gateway` and `srp_proxy`.
+
+pub mod cli;
 pub mod config;
 pub mod datagram;
-pub mod errors;
 pub mod healthchecks;
 pub mod logging;
 pub mod protocol;
+pub mod service;
 
-use clap::Parser;
-use log::LevelFilter;
-use serde::Deserialize;
-
-pub use protocol::Protocol;
-use std::net::Ipv4Addr;
-use toml::Table;
-
-#[derive(Deserialize)]
-pub struct GatewayConfig {
-    pub gateway: Gateway,
-    pub logging: Option<Logging>,
-    pub healthchecks: Option<Healthcheck>,
-}
-
-#[derive(Deserialize)]
-pub struct Gateway {
-    pub bind_addr: Ipv4Addr,
-    pub bind_port: u16,
-    pub pubkeys: Table,
-    // heartbeat_interval: Option<u16>,
-}
-
-#[derive(Deserialize)]
-pub struct ProxyConfig {
-    pub proxy: Proxy,
-    pub logging: Option<Logging>,
-    pub healthchecks: Option<Healthcheck>,
-}
-
-#[derive(Deserialize)]
-pub struct Proxy {
-    pub name: String,
-    pub gateway_addr: Ipv4Addr,
-    pub gateway_port: u16,
-    pub app_addr: Ipv4Addr, // TODO: Fix: In Docker containers are often identified by names not IPs -> needs to work with those as well
-    pub app_port: u16,
-    pub expose_addr: Ipv4Addr,
-    pub expose_port: u16,
-    pub protocol: Protocol,
-    pub private_key: String,
-}
-
-#[derive(Deserialize)]
-pub struct Logging {
-    pub log_file: String,
-    pub log_level: Option<LevelFilter>,
-}
-
-#[derive(Deserialize, Clone, Debug)]
-pub struct Healthcheck {
-    pub url: String,
-    pub interval: Option<u64>,
-}
-
-#[derive(Parser, Debug)]
-#[command(name = "srp")]
-#[command(about = "Secure reverse proxy for exposing services in private networks.")]
-pub struct Args {
-    // See https://clig.dev/ for reference
-
-    // Config file
-    #[arg(short = 'c')]
-    #[arg(long = "config")]
-    #[arg(value_name = "CONFIG_FILE")]
-    #[arg(help = "Config file in toml format")]
-    pub config: String,
-
-    // Logging
-    // Log by default: ERROR, WARN
-
-    // Only log ERROR
-    #[arg(short = 'q')]
-    #[arg(long = "quiet")]
-    #[arg(help = "Only output errors")]
-    pub quiet: bool,
-
-    // Also log INFO
-    #[arg(short = 'v')]
-    #[arg(long = "verbose")]
-    #[arg(help = " ")]
-    pub verbose: bool,
-
-    // Also log DEBUG
-    #[arg(short = 'd')]
-    #[arg(long = "debug")]
-    #[arg(help = "Show debugging output")]
-    pub debug: bool,
-}
-
-impl Args {
-    pub fn parse_args() -> Self {
-        use clap::Parser; // bring trait into scope internally
-        Self::parse()
-    }
-}
+pub use cli::Args;

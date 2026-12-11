@@ -16,32 +16,145 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use std::fs;
-use std::io;
+//! Config files of gateway and proxy (TOML).
+//!
+//! See `examples/` for complete files. Every file there is parsed by the
+//! unit tests below, so the examples cannot silently go stale.
 
-use crate::GatewayConfig;
-use crate::{Healthcheck, ProxyConfig};
+use std::{
+    collections::HashMap,
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::{Path, PathBuf},
+};
 
-fn read_file(file_name: &str) -> io::Result<String> {
-    let content = fs::read_to_string(file_name)?;
-    Ok(content)
+use log::LevelFilter;
+use serde::{Deserialize, de::DeserializeOwned};
+use thiserror::Error;
+
+use crate::protocol::{Protocol, ProxyConfigRequest};
+
+#[derive(Debug, Error)]
+pub enum ConfigError {
+    #[error("cannot read config file {path:?}")]
+    Read {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+
+    #[error("invalid config file {path:?}")]
+    Parse {
+        path: PathBuf,
+        source: toml::de::Error,
+    },
 }
 
-pub fn parse_gateway_config(file_name: &str) -> GatewayConfig {
-    let content = read_file(file_name).expect("Error reading config file");
-    toml::from_str(&content).expect("Error parsing config file")
+/// Read and parse a TOML config file.
+pub fn load<T: DeserializeOwned>(path: impl AsRef<Path>) -> Result<T, ConfigError> {
+    let path = path.as_ref();
+    let content = std::fs::read_to_string(path).map_err(|source| ConfigError::Read {
+        path: path.to_owned(),
+        source,
+    })?;
+    toml::from_str(&content).map_err(|source| ConfigError::Parse {
+        path: path.to_owned(),
+        source,
+    })
 }
 
-// TODO: This is wet code
-pub fn parse_proxy_config(file_name: &str) -> ProxyConfig {
-    let content = read_file(file_name).expect("Error reading config file");
-    toml::from_str(&content).expect("Error parsing config file")
+/// Config file of `srp_gateway`.
+#[derive(Deserialize, Debug)]
+pub struct GatewayConfig {
+    pub gateway: GatewaySettings,
+    pub logging: Option<Logging>,
+    pub healthchecks: Option<Healthcheck>,
 }
 
+/// The `[gateway]` section.
+#[derive(Deserialize, Debug)]
+pub struct GatewaySettings {
+    pub bind_addr: Ipv4Addr,
+    pub bind_port: u16,
+    /// Proxy name → path of the proxy's public key (PEM).
+    pub pubkeys: HashMap<String, PathBuf>,
+}
+
+impl GatewaySettings {
+    /// Where the gateway listens for proxies.
+    pub fn bind_socket(&self) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(self.bind_addr), self.bind_port)
+    }
+}
+
+/// Config file of `srp_proxy`.
+#[derive(Deserialize, Debug)]
+pub struct ProxyConfig {
+    pub proxy: ProxySettings,
+    pub logging: Option<Logging>,
+    pub healthchecks: Option<Healthcheck>,
+}
+
+/// The `[proxy]` section.
+#[derive(Deserialize, Debug)]
+pub struct ProxySettings {
+    pub name: String,
+    pub gateway_addr: Ipv4Addr,
+    pub gateway_port: u16,
+    // TODO(TD-6): Docker containers are often addressed by name, not by IP.
+    pub app_addr: Ipv4Addr,
+    pub app_port: u16,
+    pub expose_addr: Ipv4Addr,
+    pub expose_port: u16,
+    pub protocol: Protocol,
+    /// Path of the proxy's private key (PEM, PKCS#8).
+    pub private_key: PathBuf,
+}
+
+impl ProxySettings {
+    pub fn gateway_socket(&self) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(self.gateway_addr), self.gateway_port)
+    }
+
+    pub fn app_socket(&self) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(self.app_addr), self.app_port)
+    }
+
+    /// What the proxy asks the gateway to expose.
+    pub fn config_request(&self) -> ProxyConfigRequest {
+        ProxyConfigRequest {
+            expose_addr: self.expose_addr,
+            expose_port: self.expose_port,
+            protocol: self.protocol,
+        }
+    }
+}
+
+/// The optional `[logging]` section: additional logging to a file.
+#[derive(Deserialize, Debug)]
+pub struct Logging {
+    pub log_file: PathBuf,
+    pub log_level: Option<LevelFilter>,
+}
+
+/// The optional `[healthchecks]` section (healthchecks.io compatible).
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct Healthcheck {
+    pub url: String,
+    /// Heartbeat interval in seconds.
+    pub interval: Option<u64>,
+}
+
+/// Use the `[healthchecks]` section, or else the `HEALTHCHECKS_URL`
+/// environment variable. Trailing slashes are removed from the URL.
 pub fn resolve_healthchecks(from_file: Option<Healthcheck>) -> Option<Healthcheck> {
+    resolve_healthchecks_with(from_file, std::env::var("HEALTHCHECKS_URL").ok())
+}
+
+fn resolve_healthchecks_with(
+    from_file: Option<Healthcheck>,
+    from_env: Option<String>,
+) -> Option<Healthcheck> {
     let config = from_file.or_else(|| {
-        std::env::var("HEALTHCHECKS_URL")
-            .ok()
+        from_env
             .filter(|url| !url.trim().is_empty())
             .map(|url| Healthcheck {
                 url,
@@ -50,7 +163,103 @@ pub fn resolve_healthchecks(from_file: Option<Healthcheck>) -> Option<Healthchec
     })?;
 
     Some(Healthcheck {
-        url: config.url.trim().trim_end_matches("/").to_owned(),
+        url: config.url.trim().trim_end_matches('/').to_owned(),
         interval: config.interval,
     })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn repo_file(path: &str) -> PathBuf {
+        PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("..")
+            .join(path)
+    }
+
+    #[test]
+    fn example_gateway_configs_parse() {
+        for file in [
+            "examples/tcp/gateway.toml",
+            "examples/udp/gateway.toml",
+            "examples/logging/gateway.toml",
+            "testing/gateway.toml",
+        ] {
+            let config: GatewayConfig =
+                load(repo_file(file)).unwrap_or_else(|e| panic!("{file}: {e:?}"));
+            assert!(!config.gateway.pubkeys.is_empty(), "{file}: no pubkeys");
+        }
+    }
+
+    #[test]
+    fn example_proxy_configs_parse() {
+        for file in [
+            "examples/tcp/proxy.toml",
+            "examples/udp/proxy.toml",
+            "testing/proxy.toml",
+        ] {
+            let _: ProxyConfig = load(repo_file(file)).unwrap_or_else(|e| panic!("{file}: {e:?}"));
+        }
+    }
+
+    #[test]
+    fn proxy_settings_derive_addresses_and_request() {
+        let config: ProxyConfig = load(repo_file("examples/udp/proxy.toml")).unwrap();
+        let proxy = config.proxy;
+        assert_eq!(proxy.gateway_socket(), "127.0.0.1:7000".parse().unwrap());
+        assert_eq!(proxy.app_socket(), "127.0.0.1:5201".parse().unwrap());
+        assert_eq!(
+            proxy.config_request(),
+            ProxyConfigRequest {
+                expose_addr: Ipv4Addr::LOCALHOST,
+                expose_port: 8080,
+                protocol: Protocol::Udp,
+            }
+        );
+    }
+
+    #[test]
+    fn missing_file_is_a_read_error() {
+        let err = load::<GatewayConfig>("/does/not/exist.toml").unwrap_err();
+        assert!(matches!(err, ConfigError::Read { .. }));
+    }
+
+    #[test]
+    fn non_string_pubkey_is_a_parse_error() {
+        // Used to panic in the gateway at authentication time.
+        let err = toml::from_str::<GatewayConfig>(
+            "[gateway]\nbind_addr = \"127.0.0.1\"\nbind_port = 7000\n[gateway.pubkeys]\nx = 1\n",
+        )
+        .unwrap_err();
+        assert!(err.message().contains("invalid type"), "{err}");
+    }
+
+    #[test]
+    fn healthchecks_from_file_win_over_env() {
+        let file = Healthcheck {
+            url: " https://hc/uuid/ ".into(),
+            interval: Some(5),
+        };
+        assert_eq!(
+            resolve_healthchecks_with(Some(file), Some("https://env".into())),
+            Some(Healthcheck {
+                url: "https://hc/uuid".into(),
+                interval: Some(5),
+            })
+        );
+    }
+
+    #[test]
+    fn healthchecks_fall_back_to_env() {
+        assert_eq!(
+            resolve_healthchecks_with(None, Some("https://env/uuid/".into())),
+            Some(Healthcheck {
+                url: "https://env/uuid".into(),
+                interval: None,
+            })
+        );
+        assert_eq!(resolve_healthchecks_with(None, Some("  ".into())), None);
+        assert_eq!(resolve_healthchecks_with(None, None), None);
+    }
 }

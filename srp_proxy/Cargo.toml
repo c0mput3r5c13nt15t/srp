@@ -16,4 +16,5 @@ quinn.workspace = true
 rustls.workspace = true
 serde_json.workspace = true
 tokio.workspace = true
+thiserror.workspace = true
 tokio-util.workspace = true

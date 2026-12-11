@@ -16,101 +16,137 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use anyhow::Result;
-use ed25519_dalek::{Signature, Signer, SigningKey};
+//! `srp_proxy`: runs next to the application in the private network,
+//! connects out to the gateway and forwards the tunnelled traffic to the
+//! application (arc42 chapter 5).
+
+use std::{
+    net::{IpAddr, Ipv4Addr, SocketAddr},
+    path::{Path, PathBuf},
+    sync::Arc,
+};
+
+use ed25519_dalek::{Signature, Signer, SigningKey, pkcs8::DecodePrivateKey};
 use log::{debug, info};
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{ClientConfig, Connection, Endpoint};
-use shared::protocol::{self, GatewayResponse, Protocol, ProxyConfigRequest};
-use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
-    sync::Arc,
+use shared::{
+    config::ProxySettings,
+    protocol::{self, GatewayResponse, Protocol, ProtocolError, ProxyConfigRequest},
 };
+use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
 mod certificate_validation;
-use certificate_validation::SkipServerVerification;
-
 mod proxy_tcp;
-use proxy_tcp::proxy_tcp_stream;
-
 mod proxy_udp;
+
+use certificate_validation::SkipServerVerification;
+use proxy_tcp::proxy_tcp_stream;
 use proxy_udp::proxy_udp_stream;
 
-/// Send the config request on the second control stream and wait for the
-/// gateway's answer.
-async fn configure_gateway(connection: &Connection, request: &ProxyConfigRequest) -> Result<()> {
-    let (mut send, mut recv) = connection.open_bi().await?;
+#[derive(Debug, Error)]
+pub enum ProxyError {
+    #[error("cannot read private key file {path:?}")]
+    ReadKey {
+        path: PathBuf,
+        source: std::io::Error,
+    },
 
-    debug!("sending config request to gateway: {request:?}");
-    protocol::send_message(&mut send, request).await?;
+    #[error("invalid private key in {path:?} (expected PKCS#8 PEM)")]
+    InvalidKey {
+        path: PathBuf,
+        source: ed25519_dalek::pkcs8::Error,
+    },
 
-    let response: GatewayResponse = protocol::recv_message(&mut recv).await?;
-    debug!("received response {:?} from gateway", response);
-    response.into_result()?;
-    Ok(())
+    #[error("cannot bind local QUIC endpoint")]
+    Bind(#[source] std::io::Error),
+
+    #[error("invalid TLS configuration")]
+    Tls(#[from] quinn::crypto::rustls::NoInitialCipherSuite),
+
+    #[error("cannot connect to gateway")]
+    Connect(#[from] quinn::ConnectError),
+
+    #[error("connection to gateway lost")]
+    Connection(#[from] quinn::ConnectionError),
+
+    #[error("authentication to gateway failed")]
+    Auth(#[source] ProtocolError),
+
+    #[error("gateway rejected the config request")]
+    Config(#[source] ProtocolError),
+
+    #[error("forwarding failed: {0:#}")]
+    Forwarding(anyhow::Error),
 }
 
-/// Authenticate to the gateway on the first control stream by signing its
-/// challenge.
-async fn authenticate_to_gateway(
-    connection: &Connection,
-    signing_key: &SigningKey,
-    name: &str,
-) -> Result<()> {
-    info!("Trying to authenticate to gateway");
-    let (mut send, mut recv) = connection.open_bi().await?;
-
-    protocol::send_hello(&mut send, name).await?;
-    let nonce = protocol::recv_challenge(&mut recv).await?;
-    let signature: Signature = signing_key.sign(&nonce);
-    protocol::send_signature(&mut send, &signature.to_bytes()).await?;
-    info!("Signature Sent");
-
-    let response: GatewayResponse = protocol::recv_message(&mut recv)
-        .await
-        .map_err(|e| anyhow::anyhow!("Failed reading gateway response: {e:?}"))?;
-    info!("Got valid response");
-    response.into_result()?;
-    Ok(())
+/// Everything a proxy needs to run.
+pub struct ProxyOptions {
+    pub name: String,
+    pub signing_key: SigningKey,
+    pub gateway: SocketAddr,
+    pub app: SocketAddr,
+    pub request: ProxyConfigRequest,
 }
 
+impl ProxyOptions {
+    /// Build the options from the `[proxy]` config section. Reads the private key.
+    pub fn from_settings(settings: &ProxySettings) -> Result<Self, ProxyError> {
+        Ok(Self {
+            name: settings.name.clone(),
+            signing_key: load_signing_key(&settings.private_key)?,
+            gateway: settings.gateway_socket(),
+            app: settings.app_socket(),
+            request: settings.config_request(),
+        })
+    }
+}
+
+/// Read a PKCS#8 PEM Ed25519 private key.
+pub fn load_signing_key(path: &Path) -> Result<SigningKey, ProxyError> {
+    let pem = std::fs::read_to_string(path).map_err(|source| ProxyError::ReadKey {
+        path: path.to_owned(),
+        source,
+    })?;
+    SigningKey::from_pkcs8_pem(&pem).map_err(|source| ProxyError::InvalidKey {
+        path: path.to_owned(),
+        source,
+    })
+}
+
+/// Connect to the gateway, authenticate, request the exposure and forward
+/// traffic until the tunnel closes or `shutdown` is cancelled.
 pub async fn run_proxy(
-    gateway_socket: SocketAddr,
-    app_socket: SocketAddr,
-    config_request: ProxyConfigRequest,
+    options: ProxyOptions,
     shutdown: CancellationToken,
-    signing_key: SigningKey,
-    name: String,
-) -> Result<()> {
-    let mut endpoint = Endpoint::client(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))?;
+) -> Result<(), ProxyError> {
+    // TODO(BUG-1): binding to loopback only allows a gateway on localhost.
+    let mut endpoint = Endpoint::client(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
+        .map_err(ProxyError::Bind)?;
 
     // Installing fails if a provider is already installed (e.g. when several
     // proxies run in one process, as in tests). That is fine: keep it.
     let _ = crypto_provider().install_default();
 
+    // TODO(SEC-2): the gateway's certificate is not verified.
     let client_config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(
         rustls::ClientConfig::builder()
             .dangerous()
             .with_custom_certificate_verifier(SkipServerVerification::new())
             .with_no_client_auth(),
     )?));
-
     endpoint.set_default_client_config(client_config);
 
-    info!("connecting to {}", gateway_socket);
-
-    let connection = endpoint.connect(gateway_socket, "localhost")?.await?;
-
+    info!("connecting to {}", options.gateway);
+    let connection = endpoint.connect(options.gateway, "localhost")?.await?;
     info!("connected to {}", connection.remote_address());
 
-    authenticate_to_gateway(&connection, &signing_key, &name).await?;
-
+    authenticate_to_gateway(&connection, &options.signing_key, &options.name).await?;
     info!("successfully authenticated to gateway");
+
     info!("configuring gateway via config request");
-
-    configure_gateway(&connection, &config_request).await?;
-
+    configure_gateway(&connection, &options.request).await?;
     info!("gateway configuration succeeded");
 
     tokio::select! {
@@ -120,21 +156,64 @@ pub async fn run_proxy(
         }
 
         res = async {
-            match config_request.protocol {
+            match options.request.protocol {
                 Protocol::Udp => {
-                    proxy_udp_stream(connection.clone(), app_socket, shutdown.clone()).await
+                    proxy_udp_stream(connection.clone(), options.app, shutdown.clone()).await
                 }
                 Protocol::Tcp => {
-                    proxy_tcp_stream(connection.clone(), app_socket, shutdown.clone()).await
+                    proxy_tcp_stream(connection.clone(), options.app, shutdown.clone()).await
                 }
             }
         } => {
-            res?;
+            res.map_err(ProxyError::Forwarding)?;
         }
     }
 
     endpoint.wait_idle().await;
     Ok(())
+}
+
+/// Authenticate to the gateway on the first control stream by signing its
+/// challenge.
+async fn authenticate_to_gateway(
+    connection: &Connection,
+    signing_key: &SigningKey,
+    name: &str,
+) -> Result<(), ProxyError> {
+    info!("Trying to authenticate to gateway");
+    let (mut send, mut recv) = connection.open_bi().await?;
+
+    let result = async {
+        protocol::send_hello(&mut send, name).await?;
+        let nonce = protocol::recv_challenge(&mut recv).await?;
+        let signature: Signature = signing_key.sign(&nonce);
+        protocol::send_signature(&mut send, &signature.to_bytes()).await?;
+        info!("Signature Sent");
+
+        let response: GatewayResponse = protocol::recv_message(&mut recv).await?;
+        info!("Got valid response");
+        response.into_result()
+    };
+    result.await.map_err(ProxyError::Auth)
+}
+
+/// Send the config request on the second control stream and wait for the
+/// gateway's answer.
+async fn configure_gateway(
+    connection: &Connection,
+    request: &ProxyConfigRequest,
+) -> Result<(), ProxyError> {
+    let (mut send, mut recv) = connection.open_bi().await?;
+
+    let result = async {
+        debug!("sending config request to gateway: {request:?}");
+        protocol::send_message(&mut send, request).await?;
+
+        let response: GatewayResponse = protocol::recv_message(&mut recv).await?;
+        debug!("received response {:?} from gateway", response);
+        response.into_result()
+    };
+    result.await.map_err(ProxyError::Config)
 }
 
 /// The rustls crypto provider used for the QUIC tunnel.

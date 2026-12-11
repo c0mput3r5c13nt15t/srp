@@ -18,14 +18,36 @@
 
 //! Gateway side of the proxy authentication (challenge-response, Ed25519).
 
-use anyhow::Result;
-use ed25519_dalek::{PUBLIC_KEY_LENGTH, Signature, Verifier, VerifyingKey, pkcs8::DecodePublicKey};
+use ed25519_dalek::{
+    PUBLIC_KEY_LENGTH, Signature, Verifier, VerifyingKey,
+    pkcs8::{DecodePublicKey, spki},
+};
 use log::{debug, info};
 use rand::Rng;
-use shared::protocol::{self, GatewayResponse, NONCE_SIZE};
-use std::{fs::File, io::Read};
+use shared::protocol::{self, GatewayResponse, NONCE_SIZE, ProtocolError};
+use std::path::PathBuf;
+use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
-use toml::Table;
+
+use crate::PublicKeys;
+
+#[derive(Debug, Error)]
+pub enum AuthError {
+    #[error(transparent)]
+    Protocol(#[from] ProtocolError),
+
+    #[error("cannot read public key file {path:?}")]
+    ReadKey {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+
+    #[error("invalid public key in {path:?}")]
+    InvalidKey { path: PathBuf, source: spki::Error },
+
+    #[error("proxy {0:?} sent an invalid signature or is unknown")]
+    Rejected(String),
+}
 
 /// Authenticate a proxy on its first control stream.
 ///
@@ -34,8 +56,8 @@ use toml::Table;
 pub(crate) async fn authenticate_proxy<R, W>(
     recv: &mut R,
     send: &mut W,
-    pubkeys: &Table,
-) -> Result<String>
+    pubkeys: &PublicKeys,
+) -> Result<String, AuthError>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -64,18 +86,20 @@ where
      * as this would give a potential attacker the ability to brute-force hostnames
      */
 
-    // Get pubkey from config
-    let pubkey_filepath = pubkeys
-        .get(&proxy_name)
-        .map(|filepath| filepath.as_str().unwrap());
-
-    let verifying_key = if let Some(pubkey_filepath) = pubkey_filepath {
-        let mut pubkey_pem_file = File::open(pubkey_filepath)?;
-        let mut pubkey_pem_string = String::new();
-        pubkey_pem_file.read_to_string(&mut pubkey_pem_string)?;
-        VerifyingKey::from_public_key_pem(&pubkey_pem_string)?
-    } else {
-        VerifyingKey::from_bytes(&[0u8; PUBLIC_KEY_LENGTH])?
+    let verifying_key = match pubkeys.get(&proxy_name) {
+        Some(path) => {
+            let pem = std::fs::read_to_string(path).map_err(|source| AuthError::ReadKey {
+                path: path.clone(),
+                source,
+            })?;
+            VerifyingKey::from_public_key_pem(&pem).map_err(|source| AuthError::InvalidKey {
+                path: path.clone(),
+                source,
+            })?
+        }
+        // TODO(SEC-1): this placeholder is a small-order (weak) key.
+        None => VerifyingKey::from_bytes(&[0u8; PUBLIC_KEY_LENGTH])
+            .expect("placeholder key decodes to a curve point"),
     };
 
     /* Validate Signature
@@ -92,17 +116,17 @@ where
     protocol::send_message(send, &response).await?;
     info!("Sent response to proxy");
 
-    response
-        .into_result()
-        .map_err(|e| anyhow::anyhow!("Proxy signature rejected: {e}"))?;
-    Ok(proxy_name)
+    if response.success {
+        Ok(proxy_name)
+    } else {
+        Err(AuthError::Rejected(proxy_name))
+    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
     use ed25519_dalek::{Signer, SigningKey, pkcs8::DecodePrivateKey};
-    use shared::protocol::ProtocolError;
     use std::path::PathBuf;
     use tokio::io::{duplex, split};
 
@@ -116,20 +140,15 @@ mod tests {
         SigningKey::from_pkcs8_pem(&std::fs::read_to_string(key_path(file)).unwrap()).unwrap()
     }
 
-    fn pubkeys() -> Table {
-        let mut table = Table::new();
-        table.insert(
-            "tcp_proxy".into(),
-            key_path("sample_pubkey_tcp.pem")
-                .to_string_lossy()
-                .into_owned()
-                .into(),
-        );
-        table
+    fn pubkeys() -> PublicKeys {
+        PublicKeys::from([("tcp_proxy".into(), key_path("sample_pubkey_tcp.pem"))])
     }
 
     /// Run the gateway side against a scripted proxy that signs with `key`.
-    async fn run(name: &str, key: &SigningKey) -> (Result<String>, Result<(), ProtocolError>) {
+    async fn run(
+        name: &str,
+        key: &SigningKey,
+    ) -> (Result<String, AuthError>, Result<(), ProtocolError>) {
         let (gateway_io, proxy_io) = duplex(4096);
         let (mut g_recv, mut g_send) = split(gateway_io);
         let (mut p_recv, mut p_send) = split(proxy_io);

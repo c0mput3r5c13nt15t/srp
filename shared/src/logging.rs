@@ -19,8 +19,31 @@
 use log::{LevelFilter, info};
 use std::path::Path;
 use std::time::SystemTime;
+use thiserror::Error;
 
-use crate::errors::LoggingError;
+use crate::{cli::Args, config::Logging};
+
+#[derive(Debug, Error, PartialEq, Eq)]
+pub enum LoggingError {
+    #[error("Conflicting logging arguments: --quiet, --verbose and --debug are mutually exclusive")]
+    ConflictingArguments,
+}
+
+/// Set up logging from the command line flags and the optional `[logging]`
+/// section of the config file.
+///
+/// Conflicting flags are reported on stderr and fall back to `WARN`.
+pub fn init_from(args: &Args, file: Option<&Logging>) -> Result<(), fern::InitError> {
+    let stdout_level = stdout_log_level_filter_from_arguments(args.quiet, args.verbose, args.debug)
+        .unwrap_or_else(|err| {
+            eprintln!("Error: {err}");
+            LevelFilter::Warn
+        });
+    match file {
+        Some(file) => init(stdout_level, Some(&file.log_file), file.log_level),
+        None => init(stdout_level, None, None),
+    }
+}
 
 pub fn stdout_log_level_filter_from_arguments(
     quiet: bool,
@@ -89,4 +112,33 @@ pub fn init(
     }
 
     Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn log_level_from_flags() {
+        let level = |q, v, d| stdout_log_level_filter_from_arguments(q, v, d);
+        assert_eq!(level(false, false, false), Ok(LevelFilter::Warn));
+        assert_eq!(level(true, false, false), Ok(LevelFilter::Error));
+        assert_eq!(level(false, true, false), Ok(LevelFilter::Info));
+        assert_eq!(level(false, false, true), Ok(LevelFilter::Debug));
+    }
+
+    #[test]
+    fn conflicting_flags_are_rejected() {
+        for (q, v, d) in [
+            (true, true, false),
+            (true, false, true),
+            (false, true, true),
+            (true, true, true),
+        ] {
+            assert_eq!(
+                stdout_log_level_filter_from_arguments(q, v, d),
+                Err(LoggingError::ConflictingArguments)
+            );
+        }
+    }
 }

@@ -17,4 +17,3 @@ anyhow.workspace = true
 ed25519-dalek.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true
-toml.workspace = true
