@@ -28,7 +28,8 @@
 //! 1. Authentication, on the first bidirectional stream (opened by the proxy):
 //!    - proxy → gateway: [`send_hello`]: `u32` big-endian length + UTF-8 proxy name
 //!    - gateway → proxy: [`send_challenge`]: [`NONCE_SIZE`] random bytes
-//!    - proxy → gateway: [`send_signature`]: Ed25519 signature over the nonce
+//!    - proxy → gateway: [`send_signature`]: Ed25519 signature over
+//!      [`auth_message`]`(nonce, channel binding)`
 //!    - gateway → proxy: [`send_message`]: a JSON [`GatewayResponse`], then end of stream
 //! 2. Configuration, on the second bidirectional stream:
 //!    - proxy → gateway: [`send_message`]: a JSON [`ProxyConfigRequest`], then end of stream
@@ -53,6 +54,27 @@ pub const PROXY_NAME_LEN: std::ops::RangeInclusive<usize> = 1..=128;
 pub const MAX_MESSAGE_SIZE: usize = 64 * 1024;
 
 pub type Nonce = [u8; NONCE_SIZE];
+
+/// Length of the channel binding value, see [`auth_message`].
+pub const CHANNEL_BINDING_SIZE: usize = 32;
+
+/// TLS exporter label for the channel binding (RFC 5705 / RFC 8446 §7.5).
+pub const CHANNEL_BINDING_LABEL: &[u8] = b"EXPORTER-srp-proxy-authentication-v1";
+
+pub type ChannelBinding = [u8; CHANNEL_BINDING_SIZE];
+
+/// The message the proxy signs to authenticate.
+///
+/// It contains the gateway's nonce and a *channel binding*: a value both
+/// sides derive from their TLS session (`Connection::export_keying_material`
+/// with [`CHANNEL_BINDING_LABEL`]). A man in the middle has two different TLS
+/// sessions, so a signature it relays from the proxy is invalid at the real
+/// gateway (SEC-2). The context string keeps the signature from being valid
+/// in any other protocol.
+pub fn auth_message(nonce: &Nonce, binding: &ChannelBinding) -> Vec<u8> {
+    const CONTEXT: &[u8] = b"srp proxy authentication v1\0";
+    [CONTEXT, nonce, binding].concat()
+}
 pub type SignatureBytes = [u8; SIGNATURE_SIZE];
 
 /// Transport protocol of the exposed service.
@@ -352,6 +374,20 @@ mod tests {
             recv_message::<_, GatewayResponse>(&mut b).await,
             Err(ProtocolError::MalformedMessage(_))
         ));
+    }
+
+    #[test]
+    fn auth_message_depends_on_nonce_and_binding() {
+        let base = auth_message(&[1; NONCE_SIZE], &[2; CHANNEL_BINDING_SIZE]);
+        assert_ne!(
+            base,
+            auth_message(&[9; NONCE_SIZE], &[2; CHANNEL_BINDING_SIZE])
+        );
+        assert_ne!(
+            base,
+            auth_message(&[1; NONCE_SIZE], &[9; CHANNEL_BINDING_SIZE])
+        );
+        assert!(base.starts_with(b"srp proxy authentication v1\0"));
     }
 
     #[test]

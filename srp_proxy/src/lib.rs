@@ -221,7 +221,13 @@ async fn authenticate_to_gateway(
     let result = async {
         protocol::send_hello(&mut send, name).await?;
         let nonce = protocol::recv_challenge(&mut recv).await?;
-        let signature: Signature = signing_key.sign(&nonce);
+        let mut binding = [0u8; protocol::CHANNEL_BINDING_SIZE];
+        connection
+            .export_keying_material(&mut binding, protocol::CHANNEL_BINDING_LABEL, b"")
+            .map_err(|_| {
+                ProtocolError::Io(std::io::Error::other("cannot derive TLS channel binding"))
+            })?;
+        let signature: Signature = signing_key.sign(&protocol::auth_message(&nonce, &binding));
         protocol::send_signature(&mut send, &signature.to_bytes()).await?;
         info!("Signature Sent");
 

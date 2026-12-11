@@ -29,7 +29,10 @@ use std::{
 
 use log::{error, info, warn};
 use quinn::{Connection, Endpoint, VarInt};
-use shared::protocol::{self, GatewayResponse, Protocol, ProtocolError, ProxyConfigRequest};
+use shared::protocol::{
+    self, CHANNEL_BINDING_LABEL, CHANNEL_BINDING_SIZE, ChannelBinding, GatewayResponse, Protocol,
+    ProtocolError, ProxyConfigRequest,
+};
 use thiserror::Error;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -83,6 +86,9 @@ enum HandshakeError {
 
     #[error("config request failed")]
     Config(#[source] ProtocolError),
+
+    #[error("cannot derive the TLS channel binding")]
+    ChannelBinding,
 }
 
 /// A bound gateway that is ready to accept proxies.
@@ -239,8 +245,9 @@ enum Exposed {
 /// Run the control handshake (authentication, then config request) with a
 /// freshly connected proxy. On success, the requested port is already bound.
 async fn handshake(connection: &Connection, keys: &KeyStore) -> Result<Exposed, HandshakeError> {
+    let binding = channel_binding(connection)?;
     let (mut send, mut recv) = connection.accept_bi().await?;
-    let auth = authenticate_proxy(&mut recv, &mut send, keys).await;
+    let auth = authenticate_proxy(&mut recv, &mut send, keys, &binding).await;
     if auth.is_err() {
         deliver(send).await;
     }
@@ -256,6 +263,15 @@ async fn handshake(connection: &Connection, keys: &KeyStore) -> Result<Exposed, 
         deliver(send).await;
     }
     result.map_err(HandshakeError::Config)
+}
+
+/// The TLS session's channel binding value, see [`protocol::auth_message`].
+fn channel_binding(connection: &Connection) -> Result<ChannelBinding, HandshakeError> {
+    let mut binding = [0u8; CHANNEL_BINDING_SIZE];
+    connection
+        .export_keying_material(&mut binding, CHANNEL_BINDING_LABEL, b"")
+        .map_err(|_| HandshakeError::ChannelBinding)?;
+    Ok(binding)
 }
 
 /// Wait (briefly) until the proxy has received everything sent on `send`.

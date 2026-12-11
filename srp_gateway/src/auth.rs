@@ -26,7 +26,7 @@ use ed25519_dalek::{
 };
 use log::{debug, info};
 use rand::Rng;
-use shared::protocol::{self, GatewayResponse, NONCE_SIZE, ProtocolError};
+use shared::protocol::{self, ChannelBinding, GatewayResponse, NONCE_SIZE, ProtocolError};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -118,6 +118,7 @@ pub(crate) async fn authenticate_proxy<R, W>(
     recv: &mut R,
     send: &mut W,
     keys: &KeyStore,
+    binding: &ChannelBinding,
 ) -> Result<String, AuthError>
 where
     R: AsyncRead + Unpin,
@@ -147,7 +148,8 @@ where
      * Plain `verify` accepts forged signatures for such keys (SEC-1).
      */
     let (verifying_key, name_is_known) = keys.get(&proxy_name);
-    let signature_is_valid = verifying_key.verify_strict(&nonce, &signature).is_ok();
+    let message = protocol::auth_message(&nonce, binding);
+    let signature_is_valid = verifying_key.verify_strict(&message, &signature).is_ok();
 
     let response = if name_is_known & signature_is_valid {
         info!("Proxy {proxy_name} authenticated successfully");
@@ -200,16 +202,28 @@ mod tests {
         name: &str,
         key: &SigningKey,
     ) -> (Result<String, AuthError>, Result<(), ProtocolError>) {
+        run_with_bindings(name, key, &[7; 32], &[7; 32]).await
+    }
+
+    /// `gateway_binding` / `proxy_binding` differ when a man in the middle
+    /// relays the handshake between two TLS sessions.
+    async fn run_with_bindings(
+        name: &str,
+        key: &SigningKey,
+        gateway_binding: &ChannelBinding,
+        proxy_binding: &ChannelBinding,
+    ) -> (Result<String, AuthError>, Result<(), ProtocolError>) {
         let (gateway_io, proxy_io) = duplex(4096);
         let (mut g_recv, mut g_send) = split(gateway_io);
         let (mut p_recv, mut p_send) = split(proxy_io);
         let keys = keys();
 
-        let gateway = authenticate_proxy(&mut g_recv, &mut g_send, &keys);
+        let gateway = authenticate_proxy(&mut g_recv, &mut g_send, &keys, gateway_binding);
         let proxy = async {
             protocol::send_hello(&mut p_send, name).await?;
             let nonce = protocol::recv_challenge(&mut p_recv).await?;
-            protocol::send_signature(&mut p_send, &key.sign(&nonce).to_bytes()).await?;
+            let message = protocol::auth_message(&nonce, proxy_binding);
+            protocol::send_signature(&mut p_send, &key.sign(&message).to_bytes()).await?;
             protocol::recv_message::<_, GatewayResponse>(&mut p_recv)
                 .await?
                 .into_result()
@@ -243,6 +257,15 @@ mod tests {
         );
     }
 
+    #[tokio::test]
+    async fn rejects_signature_relayed_from_another_tls_session() {
+        // SEC-2: a valid signature, but for a different TLS session.
+        let key = signing_key("sample_privkey_tcp.pem");
+        let (gateway, proxy) = run_with_bindings("tcp_proxy", &key, &[1; 32], &[2; 32]).await;
+        assert!(gateway.is_err());
+        assert!(matches!(proxy, Err(ProtocolError::Rejected(_))));
+    }
+
     /// Regression test for SEC-1.
     ///
     /// Signature `(R = identity, s = 0)` satisfies the cofactorless check
@@ -262,7 +285,7 @@ mod tests {
             let (mut p_recv, mut p_send) = split(proxy_io);
             let keys = keys();
 
-            let gateway = authenticate_proxy(&mut g_recv, &mut g_send, &keys);
+            let gateway = authenticate_proxy(&mut g_recv, &mut g_send, &keys, &[7; 32]);
             let attacker = async {
                 protocol::send_hello(&mut p_send, "nobody").await?;
                 protocol::recv_challenge(&mut p_recv).await?;

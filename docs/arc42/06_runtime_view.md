@@ -8,11 +8,11 @@ The most relevant runtime behavior is the establishment of a QUIC connection bet
 
 1. The proxy reads its configuration.
 2. It connects to the gateway via QUIC.
-3. It sends an authentification request.
+3. It authenticates: it sends its name, the gateway answers with a random nonce, and the proxy signs the nonce together with a value derived from the TLS session (channel binding). The gateway checks the signature with the proxy's public key.
 4. It sends a config request describing the service to be exposed.
-5. The gateway validates the request.
-6. If accepted, the gateway binds the public socket and starts forwarding.
-7. If rejected, the proxy stops with an error.
+5. The gateway binds the requested public port (TCP or UDP).
+6. If that worked, it confirms and starts forwarding. Otherwise it answers with the reason (e.g. port already in use) and closes the connection.
+7. If rejected, the proxy stops with an error. The whole handshake must finish within 10 seconds.
 
 This creates the runtime contract between gateway and proxy.
 
