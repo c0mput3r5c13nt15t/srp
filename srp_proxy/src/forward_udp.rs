@@ -16,6 +16,9 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+//! Proxy side of UDP forwarding: one UDP socket towards the application per
+//! client id, so the application sees each client as a separate peer.
+
 use anyhow::{Context, Result};
 use log::{error, info};
 use quinn::Connection;
@@ -25,9 +28,9 @@ use tokio_util::sync::CancellationToken;
 
 use shared::datagram::{self, UDP_BUFFER_SIZE_BYTES};
 
-pub async fn proxy_udp_stream(
+pub async fn forward_udp(
     connection: Connection,
-    endpoint_addr: SocketAddr,
+    app_addr: SocketAddr,
     shutdown: CancellationToken,
 ) -> Result<()> {
     // One UDP socket per logical client.
@@ -69,7 +72,7 @@ pub async fn proxy_udp_stream(
                         UdpSocket::bind("0.0.0.0:0").await.context("Failed to bind UDP socket")?
                     );
 
-                    socket.connect(endpoint_addr).await.with_context(|| format!("Failed to connect UDP socket to {endpoint_addr}"))?;
+                    socket.connect(app_addr).await.with_context(|| format!("Failed to connect UDP socket to {app_addr}"))?;
 
                     let recv_socket = Arc::clone(&socket);
                     let tx = response_tx.clone();

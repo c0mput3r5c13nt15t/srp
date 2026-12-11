@@ -16,6 +16,10 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+//! Gateway side of UDP forwarding: datagrams from clients on the exposed
+//! port are tagged with a per-client id and sent as QUIC datagrams
+//! (see `shared::datagram`).
+
 use anyhow::Result;
 use log::{debug, error, info};
 use quinn::Connection;
@@ -25,14 +29,13 @@ use tokio_util::sync::CancellationToken;
 
 use shared::datagram::{self, UDP_BUFFER_SIZE_BYTES};
 
-pub async fn proxy_udp_stream(
+pub async fn forward_udp(
     connection: Connection,
     socket: UdpSocket,
     shutdown: CancellationToken,
 ) -> Result<()> {
     let mut buf = vec![0u8; UDP_BUFFER_SIZE_BYTES];
     // two maps for O(1) access to the id / addr for incoming UDP / QUIC packets
-    // TODO: make sure ids don't overflow
     let mut addr_to_id: HashMap<SocketAddr, u64> = HashMap::new();
     let mut id_to_addr: HashMap<u64, SocketAddr> = HashMap::new();
     let mut next_id: u64 = 1;

@@ -38,12 +38,12 @@ use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
 mod certificate_validation;
-mod proxy_tcp;
-mod proxy_udp;
+mod forward_tcp;
+mod forward_udp;
 
 use certificate_validation::SkipServerVerification;
-use proxy_tcp::proxy_tcp_stream;
-use proxy_udp::proxy_udp_stream;
+use forward_tcp::forward_tcp;
+use forward_udp::forward_udp;
 
 #[derive(Debug, Error)]
 pub enum ProxyError {
@@ -158,10 +158,10 @@ pub async fn run_proxy(
         res = async {
             match options.request.protocol {
                 Protocol::Udp => {
-                    proxy_udp_stream(connection.clone(), options.app, shutdown.clone()).await
+                    forward_udp(connection.clone(), options.app, shutdown.clone()).await
                 }
                 Protocol::Tcp => {
-                    proxy_tcp_stream(connection.clone(), options.app, shutdown.clone()).await
+                    forward_tcp(connection.clone(), options.app, shutdown.clone()).await
                 }
             }
         } => {

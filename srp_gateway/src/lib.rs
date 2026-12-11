@@ -40,14 +40,14 @@ use tokio_util::sync::CancellationToken;
 
 mod auth;
 mod endpoint;
-mod proxy_tcp;
-mod proxy_udp;
+mod forward_tcp;
+mod forward_udp;
 
 pub use auth::AuthError;
 use auth::authenticate_proxy;
 use endpoint::make_gateway_endpoint;
-use proxy_tcp::proxy_tcp_stream;
-use proxy_udp::proxy_udp_stream;
+use forward_tcp::forward_tcp;
+use forward_udp::forward_udp;
 
 /// Proxy name → path of the proxy's public key.
 pub type PublicKeys = HashMap<String, PathBuf>;
@@ -169,7 +169,7 @@ async fn serve_proxy(connection: Connection, pubkeys: &PublicKeys, shutdown: Can
                 }
             };
             info!("listening on {addr}/tcp");
-            if let Err(e) = proxy_tcp_stream(connection, listener, shutdown).await {
+            if let Err(e) = forward_tcp(connection, listener, shutdown).await {
                 error!("tcp proxy error: {e:?}");
             }
         }
@@ -182,7 +182,7 @@ async fn serve_proxy(connection: Connection, pubkeys: &PublicKeys, shutdown: Can
                 }
             };
             info!("listening on {addr}/udp");
-            if let Err(e) = proxy_udp_stream(connection, socket, shutdown).await {
+            if let Err(e) = forward_udp(connection, socket, shutdown).await {
                 error!("udp proxy error: {e:?}");
             }
         }
