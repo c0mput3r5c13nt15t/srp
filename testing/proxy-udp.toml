@@ -1,0 +1,10 @@
+[proxy]
+name = "udp_proxy"
+gateway_addr = "172.25.0.2"
+gateway_port = 7000
+app_addr = "172.26.0.5"
+app_port = 5353
+expose_addr = "0.0.0.0"
+expose_port = 8081
+protocol = "udp"
+private_key = "./examples/keys/sample_privkey_udp.pem"

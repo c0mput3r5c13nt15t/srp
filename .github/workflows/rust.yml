@@ -28,9 +28,23 @@ jobs:
       - name: Perform Unit and End-to-End Tests
         run: cargo test --workspace --release --locked
 
+  e2e-netns:
+    name: End-to-End Test (network namespaces)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Build
+        run: cargo build --locked
+      - name: Gateway, proxy and application in separate network namespaces
+        # Root is needed because Ubuntu's AppArmor profile blocks
+        # unprivileged user namespaces; locally the script runs without it.
+        run: sudo testing/netns-e2e.sh target/debug
+
   build-debug:
     name: Build Debug Version
-    needs: [lint, test]
+    needs: [lint, test, e2e-netns]
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4

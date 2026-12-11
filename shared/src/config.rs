@@ -198,6 +198,7 @@ mod tests {
             "examples/tcp/proxy.toml",
             "examples/udp/proxy.toml",
             "testing/proxy.toml",
+            "testing/proxy-udp.toml",
         ] {
             let _: ProxyConfig = load(repo_file(file)).unwrap_or_else(|e| panic!("{file}: {e:?}"));
         }
