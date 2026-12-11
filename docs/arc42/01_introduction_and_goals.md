@@ -54,7 +54,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Secure authentication of proxies to the gateway | Must | ✅ Ed25519 challenge-response bound to the TLS session. The proxy does not yet verify the gateway (SEC-2) |
 | Configurable logging | Must | ✅ stdout + optional log file |
 | Configuration via TOML, CLI | Must | ✅ |
-| Usage documentation | Must | ✅ [User guide](../user/README.md), `--help`, man pages in `docs/man/` |
+| Usage documentation | Must | ✅ [User guide](../user/README.md) (installation, deployment, configuration reference, systemd, Docker), `--help` |
 | Monitoring via healthchecks | Should | ✅ healthchecks.io compatible |
 | Pre-built GNU/Linux binaries | Should | ✅ CI publishes binaries for every commit on `main` |
 | Resilience to network interruptions | Should | ⚠️ Partly: the proxy exits with an error and is restarted by its supervisor (systemd, Docker); no built-in reconnect (BUG-8) |

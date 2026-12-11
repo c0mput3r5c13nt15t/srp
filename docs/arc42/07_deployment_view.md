@@ -71,8 +71,8 @@ Both components are configured via TOML files. The configuration defines:
 | Option | Description | Guide |
 |---|---|---|
 | Linux binaries | Built by CI for every commit on `main` (prerelease on GitHub) | [Installation](../user/installation.md) |
-| systemd service | One unit per component; restarts the proxy after network interruptions | [systemd](../user/systemd.md) |
-| Docker images | Multi-stage build, slim Debian runtime, non-root user | [Docker](../user/docker.md) |
+| systemd service | `deploy/systemd/`: `srp_gateway.service` and the template `srp_proxy@.service` (one instance per exposed service). Unprivileged user, sandboxed; the proxy is restarted after network interruptions. | [systemd](../user/systemd.md) |
+| Docker images | `srp_*/Dockerfile`: multi-stage build, slim Debian runtime, non-root user. Compose files for each host in `deploy/docker/`. | [Docker](../user/docker.md) |
 
 The gateway needs one UDP port for the tunnel (QUIC, `bind_port`) plus the exposed ports. The proxy only needs outbound UDP to the gateway; no inbound port is opened in the private network.
 
