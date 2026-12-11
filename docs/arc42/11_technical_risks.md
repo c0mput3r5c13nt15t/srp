@@ -36,6 +36,7 @@ Status: *open* unless stated otherwise. When you fix an item, remove it or mark 
 | BUG-11 | P3 | CI uploads `target/release/srp_gateway` in the *debug* build job, where that file does not exist. | `.github/workflows/rust.yml:33` | Fix the path to `target/debug/srp_gateway`. |
 | BUG-12 | P3 | Relative paths in the config (for example `pubkeys`, `private_key`) are resolved against the *working directory*, not the directory of the config file. | `shared/src/config.rs` | Resolve them relative to the config file. |
 | BUG-13 | P2 | **Rejection reasons don't reach the proxy.** After sending a negative `GatewayConfigResponse` (config rejected, and presumably authentication failed too), the gateway task ends and drops the connection right away. The proxy then only sees `connection lost: closed by peer`, not the reason (for example "port already taken"). Found by the e2e test `config_rejection_reason_reaches_the_proxy` (ignored until fixed). | `srp_gateway/src/lib.rs` (`receive_configuration_from_proxy`, `authenticate_proxy`) | Wait until the stream is acknowledged (`SendStream::stopped()`), then `connection.close(code, reason)` with an application error code. |
+| BUG-14 | P2 | ~~The `HEALTHCHECKS_URL` fallback from #59 (`resolve_healthchecks`) was never called. The env variable was ignored and URLs were not trimmed.~~ **Fixed**: `shared::service::run` resolves it for both binaries. | `shared/src/config.rs`, `shared/src/service.rs` | – |
 
 ## 11.3 Performance
 

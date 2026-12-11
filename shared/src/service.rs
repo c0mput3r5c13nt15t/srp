@@ -25,13 +25,14 @@ use log::info;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    config::Healthcheck,
+    config::{self, Healthcheck},
     healthchecks::{self, Ping},
 };
 
 /// Run `service` until it returns or Ctrl+C is pressed.
 ///
-/// While it runs, a healthchecks heartbeat is sent (if configured). When it
+/// While it runs, a healthchecks heartbeat is sent if `healthchecks` is
+/// configured or the `HEALTHCHECKS_URL` environment variable is set. When it
 /// ends, a final `log` ping ("<name> stopped") or `fail` ping ("<name>
 /// failed: <error chain>") is sent.
 pub async fn run<F, Fut, E>(
@@ -44,6 +45,8 @@ where
     Fut: Future<Output = Result<(), E>>,
     E: Error + 'static,
 {
+    let healthchecks = config::resolve_healthchecks(healthchecks);
+
     let shutdown = CancellationToken::new();
     let on_ctrl_c = shutdown.clone();
     tokio::spawn(async move {
