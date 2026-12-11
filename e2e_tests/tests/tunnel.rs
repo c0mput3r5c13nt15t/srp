@@ -23,7 +23,9 @@
 
 use e2e_tests::*;
 use shared::protocol::Protocol;
+use std::net::SocketAddr;
 use tokio::net::UdpSocket;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 async fn tcp_data_is_echoed_through_the_tunnel() {
@@ -189,22 +191,30 @@ async fn shutdown_stops_gateway_and_proxy_cleanly() {
 }
 
 #[tokio::test]
-async fn proxy_fails_when_the_gateway_goes_away() {
-    // A supervisor (systemd, Docker) only restarts the proxy if it exits
-    // with an error, so losing the tunnel must not look like a clean stop.
+async fn tcp_proxy_fails_when_the_gateway_goes_away() {
+    proxy_fails_when_the_gateway_goes_away(Protocol::Tcp).await;
+}
+
+#[tokio::test]
+async fn udp_proxy_fails_when_the_gateway_goes_away() {
+    proxy_fails_when_the_gateway_goes_away(Protocol::Udp).await;
+}
+
+/// A supervisor (systemd, Docker) only restarts the proxy if it exits with
+/// an error, so losing the tunnel must not look like a clean stop.
+async fn proxy_fails_when_the_gateway_goes_away(protocol: Protocol) {
     let gateway = start_gateway();
-    let app = spawn_tcp_echo().await;
-    let spec = ProxySpec::new(SampleKey::Tcp, Protocol::Tcp, app);
-    let proxy = spawn_proxy(
-        gateway.addr,
-        &spec,
-        tokio_util::sync::CancellationToken::new(),
-    );
-    connect_with_retry(std::net::SocketAddr::from((
-        [127, 0, 0, 1],
-        spec.expose_port,
-    )))
-    .await;
+    let (key, app) = match protocol {
+        Protocol::Tcp => (SampleKey::Tcp, spawn_tcp_echo().await),
+        Protocol::Udp => (SampleKey::Udp, spawn_udp_echo().await),
+    };
+    let spec = ProxySpec::new(key, protocol, app);
+    let proxy = spawn_proxy(gateway.addr, &spec, CancellationToken::new());
+    let exposed = SocketAddr::from(([127, 0, 0, 1], spec.expose_port));
+    match protocol {
+        Protocol::Tcp => drop(connect_with_retry(exposed).await),
+        Protocol::Udp => drop(udp_roundtrip(exposed, b"up?").await.unwrap()),
+    }
 
     gateway.shutdown.cancel();
     let result = tokio::time::timeout(TIMEOUT, proxy)
@@ -215,4 +225,22 @@ async fn proxy_fails_when_the_gateway_goes_away() {
         result.is_err(),
         "proxy reported success after losing the tunnel"
     );
+}
+
+#[tokio::test]
+async fn udp_oversized_datagram_does_not_break_the_tunnel() {
+    let tunnel = Tunnel::start(Protocol::Udp).await;
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+
+    // Larger than any QUIC datagram (BUG-7): dropped, but nothing else breaks.
+    client
+        .send_to(&vec![0u8; 8000], tunnel.exposed)
+        .await
+        .unwrap();
+    let answer = udp_roundtrip_from(&client, tunnel.exposed, b"still there?")
+        .await
+        .unwrap();
+    assert_eq!(answer, b"still there?");
+
+    tunnel.stop().await;
 }
