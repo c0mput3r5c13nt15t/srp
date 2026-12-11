@@ -98,7 +98,7 @@ Each `main.rs` only loads the config and calls `shared::service::run`.
 
 Defined once in `shared::protocol` (the module docs describe the handshake); arc42 ch. 6 describes the flows. If you change the wire format, change both sides in the same PR, and update the test `wire_format_is_stable`. Keys: see [docs/authentication.md](docs/authentication.md).
 
-**Security invariant in `srp_gateway::auth`:** the gateway must not reveal *why* authentication failed. An unknown proxy name must give the same answer, with the same timing, as a wrong signature. Only gateway misconfiguration (unreadable or invalid pubkey file) may exit early. ⚠️ The current placeholder-key implementation of this is broken: see SEC-1 in ch. 11.
+**Security invariant in `srp_gateway::auth`:** the gateway must not reveal *why* authentication failed. An unknown proxy name must give the same answer, with the same timing, as a wrong signature. Only gateway misconfiguration (unreadable or invalid pubkey file) may exit early. Unknown names are checked against a random placeholder key and then always rejected. Always use `verify_strict`, never `verify` (SEC-1 in ch. 11).
 
 ## Code conventions (candidates for arc42 ch. 8)
 

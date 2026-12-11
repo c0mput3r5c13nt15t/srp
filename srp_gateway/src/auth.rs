@@ -19,7 +19,7 @@
 //! Gateway side of the proxy authentication (challenge-response, Ed25519).
 
 use ed25519_dalek::{
-    PUBLIC_KEY_LENGTH, Signature, Verifier, VerifyingKey,
+    Signature, SigningKey, VerifyingKey,
     pkcs8::{DecodePublicKey, spki},
 };
 use log::{debug, info};
@@ -86,27 +86,36 @@ where
      * as this would give a potential attacker the ability to brute-force hostnames
      */
 
-    let verifying_key = match pubkeys.get(&proxy_name) {
+    let known_key = match pubkeys.get(&proxy_name) {
         Some(path) => {
             let pem = std::fs::read_to_string(path).map_err(|source| AuthError::ReadKey {
                 path: path.clone(),
                 source,
             })?;
-            VerifyingKey::from_public_key_pem(&pem).map_err(|source| AuthError::InvalidKey {
-                path: path.clone(),
-                source,
-            })?
+            Some(VerifyingKey::from_public_key_pem(&pem).map_err(|source| {
+                AuthError::InvalidKey {
+                    path: path.clone(),
+                    source,
+                }
+            })?)
         }
-        // TODO(SEC-1): this placeholder is a small-order (weak) key.
-        None => VerifyingKey::from_bytes(&[0u8; PUBLIC_KEY_LENGTH])
-            .expect("placeholder key decodes to a curve point"),
+        None => None,
     };
+    let name_is_known = known_key.is_some();
 
-    /* Validate Signature
-     * Note that this calculation is performed with a placeholder key when no other key is found
-     * to avoid timing-sidechannels
+    /* Validate the signature.
+     * For unknown names the signature is checked against a random, valid
+     * placeholder key, so that the work done (and the answer) is the same as
+     * for a known name with a wrong signature. The result is discarded via
+     * `name_is_known`: an unknown name is never accepted, whatever was sent.
+     *
+     * `verify_strict` rejects weak (small-order) keys and signature points.
+     * Plain `verify` accepts forged signatures for such keys (SEC-1).
      */
-    let response = if verifying_key.verify(&nonce, &signature).is_ok() {
+    let verifying_key = known_key.unwrap_or_else(placeholder_key);
+    let signature_is_valid = verifying_key.verify_strict(&nonce, &signature).is_ok();
+
+    let response = if name_is_known & signature_is_valid {
         info!("Proxy {proxy_name} authenticated successfully");
         GatewayResponse::success()
     } else {
@@ -123,10 +132,17 @@ where
     }
 }
 
+/// A random, valid (not small-order) key that no proxy can sign for.
+fn placeholder_key() -> VerifyingKey {
+    let mut secret = [0u8; ed25519_dalek::SECRET_KEY_LENGTH];
+    rand::rng().fill_bytes(&mut secret);
+    SigningKey::from_bytes(&secret).verifying_key()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
-    use ed25519_dalek::{Signer, SigningKey, pkcs8::DecodePrivateKey};
+    use ed25519_dalek::{Signer, pkcs8::DecodePrivateKey};
     use std::path::PathBuf;
     use tokio::io::{duplex, split};
 
@@ -190,5 +206,39 @@ mod tests {
             unknown.unwrap_err().to_string(),
             wrong_key.unwrap_err().to_string()
         );
+    }
+
+    /// Regression test for SEC-1.
+    ///
+    /// Signature `(R = identity, s = 0)` satisfies the cofactorless check
+    /// `[s]B == R + [k]A` whenever `[k]A` is the identity. For a small-order
+    /// key `A` that happens for roughly a quarter of all nonces. The gateway
+    /// must reject it, for unknown names and for every key.
+    ///
+    /// Before the fix this was accepted within a few attempts.
+    #[tokio::test]
+    async fn rejects_forged_signature_for_weak_placeholder_key() {
+        let mut forged = [0u8; 64];
+        forged[0] = 1; // compressed Edwards identity point (y = 1); s = 0
+
+        for attempt in 0..64 {
+            let (gateway_io, proxy_io) = duplex(4096);
+            let (mut g_recv, mut g_send) = split(gateway_io);
+            let (mut p_recv, mut p_send) = split(proxy_io);
+            let table = pubkeys();
+
+            let gateway = authenticate_proxy(&mut g_recv, &mut g_send, &table);
+            let attacker = async {
+                protocol::send_hello(&mut p_send, "nobody").await?;
+                protocol::recv_challenge(&mut p_recv).await?;
+                protocol::send_signature(&mut p_send, &forged).await?;
+                protocol::recv_message::<_, GatewayResponse>(&mut p_recv).await
+            };
+            let (gateway, answer) = tokio::join!(gateway, attacker);
+            assert!(
+                gateway.is_err() && !answer.unwrap().success,
+                "forged signature accepted for an unknown proxy name (attempt {attempt})"
+            );
+        }
     }
 }
