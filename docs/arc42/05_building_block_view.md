@@ -70,4 +70,4 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 | `cli` | Command line arguments (shared by both binaries). |
 | `logging` | Logging to stdout and, optionally, a file. |
 | `healthchecks` | healthchecks.io-compatible pings and heartbeat. |
-| `service` | Lifecycle: Ctrl+C → shutdown token, heartbeat, final ping, `error_chain`. |
+| `service` | Lifecycle: SIGINT (Ctrl+C) or SIGTERM → shutdown token, heartbeat, final ping, `error_chain`. |

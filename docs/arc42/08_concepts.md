@@ -20,7 +20,7 @@ The gateway never looks into application traffic. TCP bytes and UDP payloads are
 
 ## 8.4 Lifecycle and shutdown
 
-- Both binaries run through `shared::service::run`: Ctrl+C / SIGINT cancels a `CancellationToken`, which every loop checks in its `tokio::select!`. Child tasks live in `JoinSet`s, which are reaped while running and drained on shutdown.
+- Both binaries run through `shared::service::run`: SIGINT (Ctrl+C) or SIGTERM (`systemctl stop`, `docker stop`) cancels a `CancellationToken`, which every loop checks in its `tokio::select!`. Child tasks live in `JoinSet`s, which are reaped while running and drained on shutdown.
 - The proxy exits with an **error** when it loses the tunnel and with success only when it is stopped on purpose. Reconnecting is left to the supervisor (systemd `Restart=on-failure`, Docker `restart: unless-stopped`).
 
 ## 8.5 Logging and monitoring

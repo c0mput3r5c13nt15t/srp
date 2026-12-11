@@ -40,7 +40,7 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-6 | Reliability | The gateway goes away → the proxy exits with an error so its supervisor restarts it | e2e `*_proxy_fails_when_the_gateway_goes_away` |
 | Q-7 | Reliability | A client sends a datagram that is too large or a malformed frame arrives → dropped, tunnel keeps working | e2e `udp_oversized_datagram_does_not_break_the_tunnel` |
 | Q-8 | Reliability | The requested port is taken → the proxy receives the reason and exits with an error | e2e `config_request_for_a_taken_*_port_is_rejected*` |
-| Q-9 | Reliability | Ctrl+C while connections or handshakes are open → both components stop promptly and cleanly | e2e `shutdown_*` |
+| Q-9 | Reliability | Ctrl+C or SIGTERM while connections or handshakes are open → both components stop promptly and cleanly | e2e `shutdown_*` |
 | Q-10 | Performance | 150 simultaneous TCP connections through one tunnel → all served | e2e `tcp_more_than_100_simultaneous_connections` |
 | Q-11 | Transparency | A client half-closes its TCP connection → the application sees EOF and can still answer | e2e `tcp_half_close_reaches_the_application` |
 | Q-12 | Operability | Gateway, proxy and application in separate networks (Docker or namespaces) → HTTP and UDP work | `testing/netns-e2e.sh` (CI), `testing/compose.yml` |
