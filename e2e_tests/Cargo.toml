@@ -1,0 +1,19 @@
+[package]
+name = "e2e_tests"
+description = "In-process end-to-end tests: client -> gateway -> QUIC tunnel -> proxy -> application"
+publish = false
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+shared.workspace = true
+srp_gateway.workspace = true
+srp_proxy.workspace = true
+
+anyhow.workspace = true
+ed25519-dalek.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true

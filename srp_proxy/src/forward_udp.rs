@@ -16,19 +16,21 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+//! Proxy side of UDP forwarding: one UDP socket towards the application per
+//! client id, so the application sees each client as a separate peer.
+
 use anyhow::{Context, Result};
-use bytes::BytesMut;
 use log::{error, info};
 use quinn::Connection;
 use std::{collections::HashMap, net::SocketAddr, sync::Arc};
 use tokio::{net::UdpSocket, sync::mpsc};
 use tokio_util::sync::CancellationToken;
 
-use shared::proxy_udp::{UDP_BUFFER_SIZE_BYTES, parse_quic_data};
+use shared::datagram::{self, UDP_BUFFER_SIZE_BYTES};
 
-pub async fn proxy_udp_stream(
+pub async fn forward_udp(
     connection: Connection,
-    endpoint_addr: SocketAddr,
+    app_addr: SocketAddr,
     shutdown: CancellationToken,
 ) -> Result<()> {
     // One UDP socket per logical client.
@@ -59,7 +61,7 @@ pub async fn proxy_udp_stream(
                     }
                 };
 
-                let Ok((id, payload)) = parse_quic_data(&data) else {
+                let Ok((id, payload)) = datagram::decode(&data) else {
                     error!("[udp proxy] QUIC parse error");
                     break;
                 };
@@ -70,7 +72,7 @@ pub async fn proxy_udp_stream(
                         UdpSocket::bind("0.0.0.0:0").await.context("Failed to bind UDP socket")?
                     );
 
-                    socket.connect(endpoint_addr).await.with_context(|| format!("Failed to connect UDP socket to {endpoint_addr}"))?;
+                    socket.connect(app_addr).await.with_context(|| format!("Failed to connect UDP socket to {app_addr}"))?;
 
                     let recv_socket = Arc::clone(&socket);
                     let tx = response_tx.clone();
@@ -116,11 +118,9 @@ pub async fn proxy_udp_stream(
                     break;
                 };
 
-                let mut msg = BytesMut::with_capacity(8 + payload.len());
-                msg.extend_from_slice(&id.to_be_bytes());
-                msg.extend_from_slice(&payload);
+                let msg = datagram::encode(id, &payload);
 
-                if let Err(e) = connection.send_datagram(msg.freeze()) {
+                if let Err(e) = connection.send_datagram(msg) {
                     error!(
                         "[udp proxy] QUIC send for client {id}: {e}"
                     );

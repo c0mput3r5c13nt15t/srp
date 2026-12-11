@@ -1,66 +1,63 @@
 # Risks and Technical Debts
 
-<div class="sidebar">
+This chapter lists known risks and technical debts, ordered by priority within each category. It is based on a code review of `main` at commit `61ce3a5`. Line references point to that state of the code. The refactoring on branch `55-quality-refactoring` has moved code since then: `srp_*/src/main.rs` → `lib.rs`/`auth.rs`, `proxy_{tcp,udp}.rs` → `forward_{tcp,udp}.rs`, `configuration.rs` → `endpoint.rs`. Open items are marked in the code with `TODO(<ID>)`.
 
-<div class="title">
+Priority: **P0** = fix immediately, **P1** = fix before the next release, **P2** = should fix, **P3** = nice to have.
 
-</div>
+Status: *open* unless stated otherwise. When you fix an item, remove it or mark it done and link the PR.
 
-<div class="formalpara">
+## 11.1 Security risks
 
-<div class="title">
+| ID | Prio | Risk | Location | Suggested measure |
+|---|---|---|---|---|
+| SEC-1 | **P0** | **Authentication bypass for unknown proxy names.** If the proxy name is unknown, the gateway verifies the signature against the placeholder key `[0u8; 32]`. That key decodes to a *small-order* Edwards point, and `VerifyingKey::verify` (unlike `verify_strict`) does not reject weak keys. For a small-order key, the signature `R = identity, s = 0` is valid whenever `H(R‖A‖nonce) ≡ 0 (mod 4)`, which happens for about 25 % of nonces. An attacker who sends any unknown name can therefore authenticate after a few attempts and make the gateway expose arbitrary ports. *(Derived from the ed25519-dalek 3.0.0 source. Confirm with a unit test.)* | `srp_gateway/src/main.rs:101-127` | Use `verify_strict`. Treat an unknown name as a failure *regardless* of the signature result: verify against a real dummy key for constant timing, then `&&` with `key_found`. |
+| SEC-2 | P1 | **The proxy does not authenticate the gateway.** `SkipServerVerification` accepts any certificate, and the gateway generates a new self-signed cert on every start. The proxy's signature covers only the gateway nonce: it is not bound to the TLS session or to the gateway's identity. An active man-in-the-middle can therefore pose as the gateway to the proxy, relay the nonce to the real gateway, and take over the authenticated session. | `srp_proxy/src/certificate_validation.rs`, `srp_proxy/src/main.rs:130-136`, `srp_gateway/src/configuration.rs:38-41` | Persist the gateway key and certificate, and pin its fingerprint or public key in the proxy config. Also bind the signature to the session (sign `nonce ‖ TLS exporter`, via `Connection::export_keying_material`) and add a context string. Related: #25. |
+| SEC-3 | P1 | **Timing side channel on proxy names.** For known names, the pubkey file is read from disk during authentication; for unknown names it is not. The response time therefore reveals whether a name exists, which contradicts the comment in the code. | `srp_gateway/src/main.rs:102-114` | Load and parse all pubkeys once at startup into a `HashMap<String, VerifyingKey>`. This also fails fast on configuration errors. |
+| SEC-4 | P1 | **No timeouts in the handshake.** A peer can open QUIC connections and never send its name, nonce signature or config. Every such connection holds a task and memory. Unlimited concurrent connections make this a cheap way to exhaust resources. | `srp_gateway/src/main.rs:54-209` | Wrap authentication and config exchange in `tokio::time::timeout`. Limit concurrent unauthenticated connections. |
+| SEC-5 | P2 | **No authorization of exposed ports.** Any authenticated proxy can bind any `expose_addr`/`expose_port`, including the gateway's own port range or ports reserved for other proxies. Two proxies can also log in under the same name at the same time. | `srp_gateway/src/main.rs:195-245` | Per-proxy allowlist in the gateway config (`allowed_ports`), and reject duplicate sessions. |
+| SEC-6 | P2 | **UDP state grows without limit (DoS).** The gateway keeps one map entry per source address forever; the proxy keeps one socket *and one task* per client ID forever. Spoofed source addresses can exhaust memory and file descriptors. | `srp_gateway/src/proxy_udp.rs:74-84`, `srp_proxy/src/proxy_udp.rs:68-103` | Idle timeout and eviction (LRU with a maximum number of entries). Stop the per-client task when its entry is evicted. |
+| SEC-7 | P3 | The healthchecks URL (it contains a secret UUID) can end up in logs, because `reqwest` errors include the URL. | `shared/src/healthchecks.rs` | Log `e.without_url()`. |
+| SEC-8 | P3 | The Docker images run as root and ship the whole Rust toolchain. | `srp_*/Dockerfile` | Multi-stage build with a slim or distroless runtime image and a non-root user. |
 
-Contents
+## 11.2 Functional errors
 
-</div>
+| ID | Prio | Error | Location | Suggested measure |
+|---|---|---|---|---|
+| BUG-1 | **P0** | **The proxy only works when the gateway is on localhost.** The QUIC client endpoint is bound to `127.0.0.1:0`, and sending from a loopback socket to a non-loopback address fails with `EINVAL`. This is the root cause of **#49**: it is not Docker-specific. | `srp_proxy/src/main.rs:124` | Bind to `0.0.0.0:0`, or pick the unspecified address that matches the gateway's address family. |
+| BUG-2 | P1 | The Docker test setup is misconfigured: `testing/proxy.toml` logs in as `udp_proxy` with the UDP key, but `testing/gateway.toml` only knows `tcp_proxy`. Authentication fails even after BUG-1 is fixed. (#49) | `testing/*.toml` | Make name, key and protocol consistent. Add a UDP service. |
+| BUG-3 | P1 | **TCP half-close is not forwarded from client to application** (confirmed by the e2e test `tcp_half_close_reaches_the_application`, ignored until fixed). The gateway calls `send.finish()` only after *both* copy directions are done. If a client half-closes its connection (for example a request followed by `shutdown(WR)`), the application never sees EOF and both sides wait for each other. | `srp_gateway/src/proxy_tcp.rs:63-70` | Finish the QUIC send stream right after `client → tunnel` completes, as the proxy side already does. |
+| BUG-4 | P1 | **The port pre-check is wrong and racy.** `is_local_port_free` only checks TCP on `127.0.0.1`, ignores `expose_addr` and doesn't check UDP at all. Between the check and the bind there is a race (TOCTOU). If the later bind fails, the proxy has already been told "success". | `srp_gateway/src/main.rs:162-176, 199-224` | Bind the TCP/UDP listener *before* answering the config request, and answer with the result of the bind. This also removes the `port_check` dependency. |
+| BUG-5 | P2 | **Shutdown can hang.** Tasks waiting in `authenticate_proxy`/`receive_configuration_from_proxy` do not listen for the shutdown token, so on Ctrl+C `run_gateway` waits for them until the peer acts. | `srp_gateway/src/main.rs:191-273` | `endpoint.close()` on shutdown, and/or `select!` on the token inside the handshake. |
+| BUG-6 | P2 | A single malformed datagram (`parse_quic_data` error) ends the *entire* UDP tunnel, on both sides. | `srp_gateway/src/proxy_udp.rs:106-108`, `srp_proxy/src/proxy_udp.rs` | Log and drop the datagram (`continue`). |
+| BUG-7 | P2 | UDP datagrams larger than the QUIC datagram MTU (about 1200 to 1450 bytes) are silently dropped (`send_datagram` → `TooLarge`). The receive buffer allows 65,507 bytes. | `*/proxy_udp.rs` | Document the limit and log it at `warn` once per client. Long term: fall back to streams or fragment. |
+| BUG-8 | P2 | The proxy does not reconnect: if the tunnel drops, `srp_proxy` exits, partly with status 0. This conflicts with the "resilience to network interruptions" requirement (ch. 1). | `srp_proxy/src/proxy_tcp.rs`, `srp_proxy/src/main.rs` | Reconnect loop with exponential backoff. Exit code ≠ 0 for unexpected disconnects. |
+| BUG-9 | P2 | Conflicting log flags (`-q -v`) only print an error and then continue at `WARN`. The help text for `-v` is `" "`. There is no `--version` (#60). | `shared/src/lib.rs`, `*/main.rs` | `clap` `ArgGroup`/`conflicts_with`, `#[command(version)]`. |
+| BUG-10 | P3 | **Fixed.** `install_default()` on the crypto provider panics if it is called a second time, for example in tests that start several proxies in one process. | `srp_proxy/src/main.rs:126-128` | `let _ = …install_default();`, or pass the provider explicitly. |
+| BUG-11 | P3 | **Fixed** (CI). CI uploads `target/release/srp_gateway` in the *debug* build job, where that file does not exist. | `.github/workflows/rust.yml:33` | Fix the path to `target/debug/srp_gateway`. |
+| BUG-12 | P3 | Relative paths in the config (for example `pubkeys`, `private_key`) are resolved against the *working directory*, not the directory of the config file. | `shared/src/config.rs` | Resolve them relative to the config file. |
+| BUG-13 | P2 | **Rejection reasons don't reach the proxy.** After sending a negative `GatewayConfigResponse` (config rejected, and presumably authentication failed too), the gateway task ends and drops the connection right away. The proxy then only sees `connection lost: closed by peer`, not the reason (for example "port already taken"). Found by the e2e test `config_rejection_reason_reaches_the_proxy` (ignored until fixed). | `srp_gateway/src/lib.rs` (`receive_configuration_from_proxy`, `authenticate_proxy`) | Wait until the stream is acknowledged (`SendStream::stopped()`), then `connection.close(code, reason)` with an application error code. |
+| BUG-14 | P2 | ~~The `HEALTHCHECKS_URL` fallback from #59 (`resolve_healthchecks`) was never called. The env variable was ignored and URLs were not trimmed.~~ **Fixed**: `shared::service::run` resolves it for both binaries. | `shared/src/config.rs`, `shared/src/service.rs` | – |
 
-A list of identified technical risks or technical debts, ordered by
-priority
+## 11.3 Performance
 
-</div>
+| ID | Prio | Observation | Location | Suggested measure |
+|---|---|---|---|---|
+| PERF-1 | P2 | QUIC transport defaults limit the throughput of each stream and each connection. The flow-control windows are small, the client side is not configured at all, and `max_concurrent_bidi_streams` defaults to **100**, so the proxy accepts at most 100 *simultaneous* TCP connections per tunnel. Related: #35. | `srp_gateway/src/configuration.rs`, `srp_proxy/src/main.rs` | Shared `TransportConfig` for both sides: larger `stream_receive_window`/`receive_window`/`send_window`, a configurable bidi-stream limit, and keep-alive on the client too. Benchmark before and after (docs/benchmark.md). |
+| PERF-2 | P2 | The pubkey is read from disk with blocking `std::fs` for every authentication, inside the async runtime. | `srp_gateway/src/main.rs:108-111` | See SEC-3 (load at startup). |
+| PERF-3 | P3 | The UDP path allocates and copies twice per datagram (`to_vec` + `BytesMut`), and the proxy's channel is *unbounded* (memory grows if QUIC is slower than the application). | `srp_proxy/src/proxy_udp.rs:38, 84-123` | Bounded channel with `try_send` (drop on overload, which is acceptable for UDP). Send the `Bytes` directly. |
+| PERF-4 | P3 | `tokio::io::copy` uses 8 KiB buffers. | `*/proxy_tcp.rs` | `copy_bidirectional_with_sizes` or larger buffers, measured with a benchmark. |
+| PERF-5 | P3 | CI has no build cache and compiles in three jobs, and the Docker builds have no dependency caching. | `.github/workflows/rust.yml`, `*/Dockerfile` | `Swatinem/rust-cache`, `cargo-chef`. |
 
-<div class="formalpara">
+## 11.4 Technical debt: structure, style, tests
 
-<div class="title">
-
-Motivation
-
-</div>
-
-“Risk management is project management for grown-ups” (Tim Lister,
-Atlantic Systems Guild.)
-
-</div>
-
-This should be your motto for systematic detection and evaluation of
-risks and technical debts in the architecture, which will be needed by
-management stakeholders (e.g. project managers, product owners) as part
-of the overall risk analysis and measurement planning.
-
-<div class="formalpara">
-
-<div class="title">
-
-Form
-
-</div>
-
-List of risks and/or technical debts, probably including suggested
-measures to minimize, mitigate or avoid risks or reduce technical debts.
-
-</div>
-
-<div class="formalpara">
-
-<div class="title">
-
-Further Information
-
-</div>
-
-See [Risks and Technical Debt](https://docs.arc42.org/section-11/) in
-the arc42 documentation.
-
-</div>
-
-</div>
+| ID | Prio | Debt | Suggested measure | Issue |
+|---|---|---|---|---|
+| TD-1 | P1 | **No tests.** *Partly fixed: unit tests in `shared` and `srp_gateway::auth`, in-process e2e tests in `e2e_tests/`. Still missing: Docker-based smoke test (blocked by BUG-1/BUG-2), unit tests for the forwarding loops.* `cargo test` passes because there are 0 tests. The core logic lives in the binaries' `main.rs` and cannot be tested from outside. | Split each binary into `lib.rs` + a thin `main.rs`. Unit tests for codec, config and auth; in-process integration tests (gateway + proxy + echo application on `127.0.0.1`) for TCP and UDP; Docker compose smoke test. | #24 |
+| TD-2 | P1 | **Fixed:** `shared::protocol`. **The handshake protocol is spread across both `main.rs` files and implemented twice.** It is coupled to `quinn` types, so it cannot be tested in isolation. | `shared::protocol` module: auth and config messages, written generically over `AsyncRead`/`AsyncWrite` and testable with `tokio::io::duplex`. | #55, #56 |
+| TD-3 | P1 | **Fixed:** `config::load`, `service::run`, `datagram::encode`. **Duplicated code (DRY).** `parse_gateway_config`/`parse_proxy_config` are identical. The bootstrap in `main()` (args, logging, healthchecks, Ctrl+C, heartbeat, final ping) is duplicated in both binaries. UDP framing is encoded in two places but decoded in `shared`. | Generic `load_config<T: DeserializeOwned>`, a shared `run_app` bootstrap, `encode_datagram` next to `parse_quic_data`. | #56 |
+| TD-4 | P1 | **Mostly fixed:** typed errors in all library APIs; the forwarding loops still use `anyhow` internally. **Untyped errors and panics.** Config errors (`expect`), logging init (`unwrap`), pubkey lookup (`as_str().unwrap()`), key file (`expect`). Errors are `anyhow!` strings throughout. | `thiserror` enums (`ConfigError`, `AuthError`, `ProtocolError`), with `anyhow` only at the top level of the binaries. | #57 |
+| TD-5 | P2 | **Fixed:** CI job `lint`. No code-quality checks in CI. `cargo fmt --check` currently fails, and clippy is not run. | CI job `fmt --check` + `clippy -D warnings`. | #17, #26 |
+| TD-6 | P2 | **Partly fixed:** `pubkeys` and paths are typed; IPv4-only remains. `pubkeys` is a `toml::Table` instead of a typed field, and only IPv4 addresses are supported (`app_addr` TODO: Docker service names). | `HashMap<String, PathBuf>`. Use `SocketAddr`/host strings with DNS resolution. | – |
+| TD-7 | P2 | **Fixed.** Workspace hygiene: `resolver = "1"` with edition-2024 crates, mixed editions, versions declared per crate, `Cargo.lock` ignored. The binaries therefore don't build reproducibly, and the Docker image (`rust:1.88`) may get dependencies whose MSRV is too new. | `resolver = "3"`, `[workspace.dependencies]`, commit `Cargo.lock`, `rust-version` in the manifest. | #55 |
+| TD-8 | P3 | **Mostly fixed:** names, dead code, license header. Naming and comments: `proxy_udp_stream` (UDP is not a stream), `endpoint_addr` vs. `app_addr`, `GatewayConfigResponse` is also used as the auth response, typos ("Recieve", "secion"), a stale TODO ("make sure ids don't overflow" is already handled), `Ping::Start` and `spawn_fail` are unused, `healthchecks.rs` has no license header. | Clean these up as part of the refactoring. | #55 |
+| TD-9 | P3 | `rustls::crypto::ring::default_provider` is deprecated since rustls 0.23.48 (no post-quantum key exchange). It is suppressed with `#[allow(deprecated)]` in `srp_proxy::crypto_provider`. | Decide between `aws-lc-rs` (needs a C/CMake toolchain at build time) and keeping `ring`. Make the same choice for the gateway (quinn default). | – |
