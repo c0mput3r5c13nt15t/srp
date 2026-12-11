@@ -18,6 +18,8 @@
 
 //! Gateway side of the proxy authentication (challenge-response, Ed25519).
 
+use std::{collections::HashMap, path::PathBuf};
+
 use ed25519_dalek::{
     Signature, SigningKey, VerifyingKey,
     pkcs8::{DecodePublicKey, spki},
@@ -25,7 +27,6 @@ use ed25519_dalek::{
 use log::{debug, info};
 use rand::Rng;
 use shared::protocol::{self, GatewayResponse, NONCE_SIZE, ProtocolError};
-use std::path::PathBuf;
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncWrite};
 
@@ -36,17 +37,77 @@ pub enum AuthError {
     #[error(transparent)]
     Protocol(#[from] ProtocolError),
 
-    #[error("cannot read public key file {path:?}")]
-    ReadKey {
+    #[error("proxy {0:?} sent an invalid signature or is unknown")]
+    Rejected(String),
+}
+
+/// A proxy public key from the gateway config that cannot be used.
+#[derive(Debug, Error)]
+pub enum KeyError {
+    #[error("cannot read public key file {path:?} of proxy {proxy:?}")]
+    Read {
+        proxy: String,
         path: PathBuf,
         source: std::io::Error,
     },
 
-    #[error("invalid public key in {path:?}")]
-    InvalidKey { path: PathBuf, source: spki::Error },
+    #[error("invalid public key in {path:?} of proxy {proxy:?}")]
+    Invalid {
+        proxy: String,
+        path: PathBuf,
+        source: spki::Error,
+    },
 
-    #[error("proxy {0:?} sent an invalid signature or is unknown")]
-    Rejected(String),
+    #[error("weak (small-order) public key in {path:?} of proxy {proxy:?}")]
+    Weak { proxy: String, path: PathBuf },
+}
+
+/// The proxies' public keys, loaded once when the gateway starts.
+///
+/// Loading up front means authentication does no file I/O, so a known and
+/// an unknown proxy name take the same time to process (SEC-3).
+pub(crate) struct KeyStore {
+    keys: HashMap<String, VerifyingKey>,
+    /// Stands in for unknown names, see [`authenticate_proxy`].
+    placeholder: VerifyingKey,
+}
+
+impl KeyStore {
+    pub(crate) fn load(pubkeys: &PublicKeys) -> Result<Self, KeyError> {
+        let mut keys = HashMap::with_capacity(pubkeys.len());
+        for (proxy, path) in pubkeys {
+            let pem = std::fs::read_to_string(path).map_err(|source| KeyError::Read {
+                proxy: proxy.clone(),
+                path: path.clone(),
+                source,
+            })?;
+            let key =
+                VerifyingKey::from_public_key_pem(&pem).map_err(|source| KeyError::Invalid {
+                    proxy: proxy.clone(),
+                    path: path.clone(),
+                    source,
+                })?;
+            if key.is_weak() {
+                return Err(KeyError::Weak {
+                    proxy: proxy.clone(),
+                    path: path.clone(),
+                });
+            }
+            keys.insert(proxy.clone(), key);
+        }
+        Ok(Self {
+            keys,
+            placeholder: placeholder_key(),
+        })
+    }
+
+    /// The key for `name`, or the placeholder key. The flag says which.
+    fn get(&self, name: &str) -> (&VerifyingKey, bool) {
+        match self.keys.get(name) {
+            Some(key) => (key, true),
+            None => (&self.placeholder, false),
+        }
+    }
 }
 
 /// Authenticate a proxy on its first control stream.
@@ -56,7 +117,7 @@ pub enum AuthError {
 pub(crate) async fn authenticate_proxy<R, W>(
     recv: &mut R,
     send: &mut W,
-    pubkeys: &PublicKeys,
+    keys: &KeyStore,
 ) -> Result<String, AuthError>
 where
     R: AsyncRead + Unpin,
@@ -74,45 +135,18 @@ where
     let signature = Signature::from(&protocol::recv_signature(recv).await?);
     debug!("Received signature {:?}", signature);
 
-    /* In order to make sure that the proxy does not know why the authentication fails,
-     * this section mustn't prematurely terminate UNLESS there is an issue with the
-     * gateway configuration.
-     * This section results in a premature exit iff
-     * 1) The filepath for the pubkey.pem can't be resolved
-     * 2) The filepath for the pubkey can be resolved but the file is not a valid PKCS#8 format
+    /* The proxy must not learn why authentication failed: an unknown name
+     * must look exactly like a known name with a wrong signature, in the
+     * answer and in timing, so names cannot be brute-forced.
      *
-     * This section may in particular not prematurely exit if
-     * 1) The hostname is unknown
-     * as this would give a potential attacker the ability to brute-force hostnames
-     */
-
-    let known_key = match pubkeys.get(&proxy_name) {
-        Some(path) => {
-            let pem = std::fs::read_to_string(path).map_err(|source| AuthError::ReadKey {
-                path: path.clone(),
-                source,
-            })?;
-            Some(VerifyingKey::from_public_key_pem(&pem).map_err(|source| {
-                AuthError::InvalidKey {
-                    path: path.clone(),
-                    source,
-                }
-            })?)
-        }
-        None => None,
-    };
-    let name_is_known = known_key.is_some();
-
-    /* Validate the signature.
-     * For unknown names the signature is checked against a random, valid
-     * placeholder key, so that the work done (and the answer) is the same as
-     * for a known name with a wrong signature. The result is discarded via
+     * For unknown names the signature is therefore checked against a random,
+     * valid placeholder key, and the result is discarded via
      * `name_is_known`: an unknown name is never accepted, whatever was sent.
      *
      * `verify_strict` rejects weak (small-order) keys and signature points.
      * Plain `verify` accepts forged signatures for such keys (SEC-1).
      */
-    let verifying_key = known_key.unwrap_or_else(placeholder_key);
+    let (verifying_key, name_is_known) = keys.get(&proxy_name);
     let signature_is_valid = verifying_key.verify_strict(&nonce, &signature).is_ok();
 
     let response = if name_is_known & signature_is_valid {
@@ -156,8 +190,9 @@ mod tests {
         SigningKey::from_pkcs8_pem(&std::fs::read_to_string(key_path(file)).unwrap()).unwrap()
     }
 
-    fn pubkeys() -> PublicKeys {
-        PublicKeys::from([("tcp_proxy".into(), key_path("sample_pubkey_tcp.pem"))])
+    fn keys() -> KeyStore {
+        let pubkeys = PublicKeys::from([("tcp_proxy".into(), key_path("sample_pubkey_tcp.pem"))]);
+        KeyStore::load(&pubkeys).unwrap()
     }
 
     /// Run the gateway side against a scripted proxy that signs with `key`.
@@ -168,9 +203,9 @@ mod tests {
         let (gateway_io, proxy_io) = duplex(4096);
         let (mut g_recv, mut g_send) = split(gateway_io);
         let (mut p_recv, mut p_send) = split(proxy_io);
-        let table = pubkeys();
+        let keys = keys();
 
-        let gateway = authenticate_proxy(&mut g_recv, &mut g_send, &table);
+        let gateway = authenticate_proxy(&mut g_recv, &mut g_send, &keys);
         let proxy = async {
             protocol::send_hello(&mut p_send, name).await?;
             let nonce = protocol::recv_challenge(&mut p_recv).await?;
@@ -225,9 +260,9 @@ mod tests {
             let (gateway_io, proxy_io) = duplex(4096);
             let (mut g_recv, mut g_send) = split(gateway_io);
             let (mut p_recv, mut p_send) = split(proxy_io);
-            let table = pubkeys();
+            let keys = keys();
 
-            let gateway = authenticate_proxy(&mut g_recv, &mut g_send, &table);
+            let gateway = authenticate_proxy(&mut g_recv, &mut g_send, &keys);
             let attacker = async {
                 protocol::send_hello(&mut p_send, "nobody").await?;
                 protocol::recv_challenge(&mut p_recv).await?;
@@ -240,5 +275,33 @@ mod tests {
                 "forged signature accepted for an unknown proxy name (attempt {attempt})"
             );
         }
+    }
+
+    #[test]
+    fn loading_fails_for_missing_invalid_and_weak_keys() {
+        let dir = std::env::temp_dir().join(format!("srp-keys-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+
+        let missing = PublicKeys::from([("p".into(), dir.join("missing.pem"))]);
+        assert!(matches!(
+            KeyStore::load(&missing),
+            Err(KeyError::Read { .. })
+        ));
+
+        // A private key is not a public key.
+        let invalid = PublicKeys::from([("p".into(), key_path("sample_privkey_tcp.pem"))]);
+        assert!(matches!(
+            KeyStore::load(&invalid),
+            Err(KeyError::Invalid { .. })
+        ));
+
+        use ed25519_dalek::pkcs8::{EncodePublicKey, spki::der::pem::LineEnding};
+        let weak = VerifyingKey::from_bytes(&[0u8; 32]).unwrap();
+        let weak_path = dir.join("weak.pem");
+        std::fs::write(&weak_path, weak.to_public_key_pem(LineEnding::LF).unwrap()).unwrap();
+        let weak = PublicKeys::from([("p".into(), weak_path)]);
+        assert!(matches!(KeyStore::load(&weak), Err(KeyError::Weak { .. })));
+
+        std::fs::remove_dir_all(dir).unwrap();
     }
 }
