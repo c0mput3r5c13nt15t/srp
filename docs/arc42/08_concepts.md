@@ -42,3 +42,5 @@ Explicit TOML files, one per component (chapter 9, decision 4). Relative paths i
 | Docker | `testing/compose.yml` | the same topology with the Docker images |
 
 Known bugs are documented as tests marked `#[ignore = "<ID>"]` until they are fixed.
+
+Static checks in CI (`.github/workflows/`): `rustfmt`, `clippy -D warnings`, rustdoc warnings, `shellcheck`, `cargo deny` (security advisories, licenses, crate sources; `deny.toml`), `cargo machete` (unused dependencies), a build with the minimum supported Rust version, and naming checks for pull requests (branch, title, commit subjects).
