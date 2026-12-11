@@ -17,7 +17,7 @@ Status: *open* unless stated otherwise. When you fix an item, remove it or mark 
 | SEC-5 | P2 | **No authorization of exposed ports.** Any authenticated proxy can bind any `expose_addr`/`expose_port`, including the gateway's own port range or ports reserved for other proxies. Two proxies can also log in under the same name at the same time. | `srp_gateway/src/main.rs:195-245` | Per-proxy allowlist in the gateway config (`allowed_ports`), and reject duplicate sessions. |
 | SEC-6 | P2 | **Fixed:** idle timeout 120 s and max. 4096 clients per tunnel (`shared::datagram`). **UDP state grows without limit (DoS).** The gateway keeps one map entry per source address forever; the proxy keeps one socket *and one task* per client ID forever. Spoofed source addresses can exhaust memory and file descriptors. | `srp_gateway/src/proxy_udp.rs:74-84`, `srp_proxy/src/proxy_udp.rs:68-103` | Idle timeout and eviction (LRU with a maximum number of entries). Stop the per-client task when its entry is evicted. |
 | SEC-7 | P3 | **Fixed.** The healthchecks URL (it contains a secret UUID) can end up in logs, because `reqwest` errors include the URL. | `shared/src/healthchecks.rs` | Log `e.without_url()`. |
-| SEC-8 | P3 | The Docker images run as root and ship the whole Rust toolchain. | `srp_*/Dockerfile` | Multi-stage build with a slim or distroless runtime image and a non-root user. |
+| SEC-8 | P3 | **Fixed:** multi-stage build, `debian:bookworm-slim` runtime (~96 MB), user `srp` (uid 10001). The Docker images run as root and ship the whole Rust toolchain. | `srp_*/Dockerfile` | Multi-stage build with a slim or distroless runtime image and a non-root user. |
 
 ## 11.2 Functional errors
 
