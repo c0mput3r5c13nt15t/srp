@@ -1,17 +1,20 @@
 [package]
 name = "shared"
-version = "0.1.0"
-edition = "2021"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-clap = { version = "4.6.0", features = ["derive"] }
-log = { version = "0.4.29", features = [ "serde" ] }
-serde = { version = "1", features = ["derive"] }
-toml = "1.1.2"
-anyhow = "1.0.102"
-fern = "0.7.1"
-humantime = "2.4.0"
-thiserror = "2.0.21"
-reqwest = { version = "0.13.5", default-features = false, features = ["rustls", "http2", "charset"] }
-tokio = { version = "1.52.1", features = ["rt", "time", "macros"] }
-tokio-util = "0.7.18"
+anyhow.workspace = true
+clap.workspace = true
+fern.workspace = true
+humantime.workspace = true
+log.workspace = true
+reqwest.workspace = true
+serde.workspace = true
+thiserror.workspace = true
+tokio.workspace = true
+tokio-util.workspace = true
+toml.workspace = true

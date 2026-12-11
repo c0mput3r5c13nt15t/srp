@@ -16,7 +16,7 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
-use log::{info, LevelFilter};
+use log::{LevelFilter, info};
 use std::path::Path;
 use std::time::SystemTime;
 

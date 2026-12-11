@@ -161,7 +161,7 @@ async fn receive_configuration_from_proxy(connection: Connection) -> Result<Prox
 
     // Run early check of config to return config error before actually trying to connect
     let response = if config.protocol == Protocol::Tcp {
-        if is_local_port_free(config.expose_port) == false {
+        if !is_local_port_free(config.expose_port) {
             debug!(
                 "pre-check indicates received config request is invalid because the requested port is already taken"
             );
