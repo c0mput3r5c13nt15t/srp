@@ -1,0 +1,14 @@
+[proxy]
+name = "web"
+# Public IPv4 address of the gateway (example address, replace it).
+gateway_addr = "203.0.113.10"
+gateway_port = 7000
+# The application container (see compose.yml).
+app_addr = "172.30.0.10"
+app_port = 80
+# Opened inside the gateway container; publish it there too.
+expose_addr = "0.0.0.0"
+expose_port = 80
+protocol = "tcp"
+# Relative to /app in the container.
+private_key = "keys/web.pem"

@@ -4,3 +4,6 @@
 # Claude Code personal files
 .claude/settings.local.json
 CLAUDE.local.md
+
+# Keys for the Docker deployment examples: never commit real keys.
+deploy/docker/*/keys/

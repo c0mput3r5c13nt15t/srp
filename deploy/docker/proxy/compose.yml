@@ -1,0 +1,38 @@
+# SRP proxy next to the application. See docs/user/docker.md.
+#
+#   1. Put the proxy's private key in ./keys/web.pem, readable by uid 10001.
+#   2. Set gateway_addr in proxy.toml to the gateway's public IPv4 address.
+#   3. docker compose up -d --build
+
+services:
+  srp_proxy:
+    build:
+      context: ../../..
+      dockerfile: srp_proxy/Dockerfile
+    image: srp_proxy
+    # The proxy exits when the tunnel is lost; Docker starts it again.
+    restart: unless-stopped
+    volumes:
+      - ./proxy.toml:/app/proxy.toml:ro
+      - ./keys:/app/keys:ro
+    # environment:
+    #   HEALTHCHECKS_URL: https://hc-ping.com/<uuid>
+    depends_on:
+      - app
+    networks:
+      - app
+
+  # The application to expose. Replace it with your own service.
+  app:
+    image: nginx:alpine
+    restart: unless-stopped
+    networks:
+      app:
+        # The proxy needs an IPv4 address (host names are not supported yet).
+        ipv4_address: 172.30.0.10
+
+networks:
+  app:
+    ipam:
+      config:
+        - subnet: 172.30.0.0/24
