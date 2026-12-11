@@ -17,7 +17,7 @@ The architecture is documented with the [arc42](https://arc42.org) template in [
 | [08 Concepts](docs/arc42/08_concepts.md) | Cross-cutting concepts (*still template*; see the conventions below) |
 | [09 Architecture Decisions](docs/arc42/09_architecture_decisions.md) | Decisions made so far. Don't silently reverse them. |
 | [10 Quality Requirements](docs/arc42/10_quality_requirements.md) | Security, reliability, performance, transparency, operability, maintainability |
-| [11 Risks and Technical Debts](docs/arc42/11_technical_risks.md) | (*still template*; see the known debts below) |
+| [11 Risks and Technical Debts](docs/arc42/11_technical_risks.md) | Prioritised list of known security risks, bugs, performance issues and tech debt |
 | [12 Glossary](docs/arc42/12_glossary.md) | Use these terms in code, comments, docs and PRs |
 
 ### Terminology (from the glossary)
@@ -95,7 +95,7 @@ Before you say a change is done, run `cargo build`, `cargo clippy --all-targets`
 | `srp_gateway/src/configuration.rs` | QUIC server endpoint, self-signed cert, transport settings |
 | `srp_gateway/src/proxy_{tcp,udp}.rs` | Gateway side of forwarding |
 | `srp_proxy/src/main.rs` | Connect, `authenticate_to_gateway`, `configure_gateway`, start forwarding |
-| `srp_proxy/src/certificate_validation.rs` | `SkipServerVerification` (accepts any cert, see the known debts below) |
+| `srp_proxy/src/certificate_validation.rs` | `SkipServerVerification` (accepts any cert, see SEC-2 in ch. 11) |
 | `srp_proxy/src/proxy_{tcp,udp}.rs` | Proxy side of forwarding |
 
 ## Wire protocol (details for arc42 ch. 6)
@@ -124,14 +124,9 @@ If you change one side of the protocol, change the other side in the same PR. Ga
 - **Editions**: `shared` uses edition 2021, the binaries use edition 2024 (`let`-chains are used). Docker images use `rust:1.88`.
 - Code comments and docs are in English.
 
-## Known risks and technical debts (move to arc42 ch. 11 once it is filled in)
+## Known risks and technical debts
 
-- **No unit tests yet** (ch. 1 asks for "High test coverage"). Good candidates: `parse_quic_data`, `resolve_healthchecks`, the logging level argument check, config parsing, and an auth round-trip over a local QUIC endpoint.
-- The proxy skips gateway certificate verification (`SkipServerVerification`) because the gateway uses a fresh self-signed cert on each start. This weakens the Security quality goal and needs cert pinning or real certs.
-- `app_addr` must be an IPv4 address. Docker service names are not resolved (TODO in `shared/src/lib.rs`).
-- The gateway checks whether the port is free for TCP only, not for UDP.
-- `parse_gateway_config` / `parse_proxy_config` duplicate each other and panic on errors.
-- The gateway reads the pubkey with `.as_str().unwrap()`, which panics on a non-string TOML value.
+See [arc42 ch. 11](docs/arc42/11_technical_risks.md). Each item there has an ID (`SEC-1`, `BUG-3`, `TD-2`, …) and a priority. Reference the ID in commits and PRs, and update the chapter when you fix an item.
 
 ## Git and PR workflow
 
