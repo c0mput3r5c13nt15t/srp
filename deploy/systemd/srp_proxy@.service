@@ -1,0 +1,55 @@
+# systemd template unit for SRP proxies. See docs/user/systemd.md.
+#
+# One instance per exposed service: `systemctl enable --now srp_proxy@web`
+# reads /etc/srp/proxy-web.toml.
+
+[Unit]
+Description=SRP proxy %i (Secure Reverse Proxy)
+Documentation=https://github.com/c0mput3r5c13nt15t/srp
+Wants=network-online.target
+After=network-online.target
+# Keep restarting for as long as the gateway is unreachable.
+StartLimitIntervalSec=0
+
+[Service]
+Type=exec
+User=srp
+Group=srp
+# Relative paths in the config (keys, log file) are resolved from here.
+WorkingDirectory=/etc/srp
+ExecStart=/usr/local/bin/srp_proxy --config /etc/srp/proxy-%i.toml --verbose
+# The proxy exits when the tunnel is lost; systemd starts it again
+# (arc42 chapter 9, decision 8).
+Restart=always
+RestartSec=5s
+# Optional, e.g. HEALTHCHECKS_URL=https://hc-ping.com/<uuid>
+EnvironmentFile=-/etc/srp/proxy-%i.env
+# For a [logging] log_file, use a path below /var/log/srp.
+LogsDirectory=srp
+
+# Hardening
+CapabilityBoundingSet=
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target
