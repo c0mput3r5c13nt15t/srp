@@ -35,7 +35,7 @@ use std::{
 
 use anyhow::{Context, Result};
 use ed25519_dalek::{SigningKey, pkcs8::DecodePrivateKey};
-use shared::{Protocol, ProxyConfigRequest};
+use shared::protocol::{Protocol, ProxyConfigRequest};
 use srp_gateway::Gateway;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},

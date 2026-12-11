@@ -22,7 +22,7 @@
 //! chapter 11. Remove the `ignore` together with the fix.
 
 use e2e_tests::*;
-use shared::Protocol;
+use shared::protocol::Protocol;
 use tokio::net::UdpSocket;
 
 #[tokio::test]

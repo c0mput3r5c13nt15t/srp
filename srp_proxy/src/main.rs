@@ -19,8 +19,8 @@
 use ed25519_dalek::{SigningKey, pkcs8::DecodePrivateKey};
 use log::{LevelFilter, info};
 use shared::{
-    ProxyConfigRequest,
     healthchecks::{self, Ping},
+    protocol::ProxyConfigRequest,
 };
 use srp_proxy::run_proxy;
 use std::{

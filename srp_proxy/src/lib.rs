@@ -21,15 +21,12 @@ use ed25519_dalek::{Signature, Signer, SigningKey};
 use log::{debug, info};
 use quinn::crypto::rustls::QuicClientConfig;
 use quinn::{ClientConfig, Connection, Endpoint};
-use shared::{GatewayConfigResponse, Protocol, ProxyConfigRequest};
+use shared::protocol::{self, GatewayResponse, Protocol, ProxyConfigRequest};
 use std::{
     net::{IpAddr, Ipv4Addr, SocketAddr},
     sync::Arc,
 };
-use tokio::io::AsyncWriteExt;
 use tokio_util::sync::CancellationToken;
-
-use shared::{MAX_MSG_SIZE, NONCE_SIZE};
 
 mod certificate_validation;
 use certificate_validation::SkipServerVerification;
@@ -40,70 +37,42 @@ use proxy_tcp::proxy_tcp_stream;
 mod proxy_udp;
 use proxy_udp::proxy_udp_stream;
 
-async fn configure_gateway(connection: Connection, request: ProxyConfigRequest) -> Result<()> {
+/// Send the config request on the second control stream and wait for the
+/// gateway's answer.
+async fn configure_gateway(connection: &Connection, request: &ProxyConfigRequest) -> Result<()> {
     let (mut send, mut recv) = connection.open_bi().await?;
 
-    let request_bytes = serde_json::to_vec(&request)?;
+    debug!("sending config request to gateway: {request:?}");
+    protocol::send_message(&mut send, request).await?;
 
-    debug!("sending config request to gateway: '{:?}'", request_bytes);
-    send.write_all(&request_bytes).await?;
-    send.finish()?;
-
-    let response_bytes = recv.read_to_end(MAX_MSG_SIZE).await?;
-    let response: GatewayConfigResponse = serde_json::from_slice(&response_bytes)?;
-
+    let response: GatewayResponse = protocol::recv_message(&mut recv).await?;
     debug!("received response {:?} from gateway", response);
-
-    if response.success {
-        Ok(())
-    } else {
-        Err(anyhow::anyhow!(
-            response
-                .error_message
-                .unwrap_or_else(|| "unknown error".to_string())
-        ))
-    }
+    response.into_result()?;
+    Ok(())
 }
 
+/// Authenticate to the gateway on the first control stream by signing its
+/// challenge.
 async fn authenticate_to_gateway(
-    connection: Connection,
-    signing_key: SigningKey,
-    name: String,
+    connection: &Connection,
+    signing_key: &SigningKey,
+    name: &str,
 ) -> Result<()> {
     info!("Trying to authenticate to gateway");
     let (mut send, mut recv) = connection.open_bi().await?;
 
-    //Send Name
-    send.write_u32(name.len() as u32).await?;
-    send.write_all(String::as_bytes(&name)).await?;
-
-    //Recieve Nonce
-    let mut nonce = [0u8; NONCE_SIZE];
-    recv.read_exact(&mut nonce).await?;
-
-    //Sign
+    protocol::send_hello(&mut send, name).await?;
+    let nonce = protocol::recv_challenge(&mut recv).await?;
     let signature: Signature = signing_key.sign(&nonce);
-
-    //Send signature
-    let signature_bytes = signature.to_bytes();
-    send.write_all(&signature_bytes).await?;
+    protocol::send_signature(&mut send, &signature.to_bytes()).await?;
     info!("Signature Sent");
 
-    //Evaluate Gateway Response
-    let response_bytes = recv
-        .read_to_end(MAX_MSG_SIZE)
+    let response: GatewayResponse = protocol::recv_message(&mut recv)
         .await
         .map_err(|e| anyhow::anyhow!("Failed reading gateway response: {e:?}"))?;
-    let response: GatewayConfigResponse = serde_json::from_slice(&response_bytes)?;
     info!("Got valid response");
-
-    if response.success {
-        Ok(())
-    } else {
-        Err(anyhow::anyhow!(response.error_message.unwrap_or_else(
-            || "Authentication to Gateway failed".to_string()
-        )))
-    }
+    response.into_result()?;
+    Ok(())
 }
 
 pub async fn run_proxy(
@@ -135,12 +104,12 @@ pub async fn run_proxy(
 
     info!("connected to {}", connection.remote_address());
 
-    authenticate_to_gateway(connection.clone(), signing_key, name).await?;
+    authenticate_to_gateway(&connection, &signing_key, &name).await?;
 
     info!("successfully authenticated to gateway");
     info!("configuring gateway via config request");
 
-    configure_gateway(connection.clone(), config_request).await?;
+    configure_gateway(&connection, &config_request).await?;
 
     info!("gateway configuration succeeded");
 

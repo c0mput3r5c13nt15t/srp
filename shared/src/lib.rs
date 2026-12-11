@@ -20,54 +20,16 @@ pub mod config;
 pub mod errors;
 pub mod healthchecks;
 pub mod logging;
+pub mod protocol;
 pub mod proxy_udp;
 
 use clap::Parser;
 use log::LevelFilter;
-use serde::{Deserialize, Serialize};
+use serde::Deserialize;
+
+pub use protocol::Protocol;
 use std::net::Ipv4Addr;
 use toml::Table;
-
-pub const MAX_CONFIG_SIZE: usize = 64 * 1024;
-pub const MAX_MSG_SIZE: usize = 64 * 1024;
-pub const NONCE_SIZE: usize = 32;
-
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
-#[serde(rename_all = "lowercase")]
-pub enum Protocol {
-    Tcp,
-    Udp,
-}
-
-// The request of the proxy made to the gateway with details about the config
-#[derive(Serialize, Deserialize, Clone, Copy, Debug)]
-pub struct ProxyConfigRequest {
-    pub expose_addr: Ipv4Addr,
-    pub expose_port: u16,
-    pub protocol: Protocol,
-}
-
-#[derive(Serialize, Deserialize, Debug)]
-pub struct GatewayConfigResponse {
-    pub success: bool,
-    pub error_message: Option<String>,
-}
-
-impl GatewayConfigResponse {
-    pub fn success() -> Self {
-        Self {
-            success: true,
-            error_message: None,
-        }
-    }
-
-    pub fn error(msg: String) -> Self {
-        Self {
-            success: false,
-            error_message: Some(msg),
-        }
-    }
-}
 
 #[derive(Deserialize)]
 pub struct GatewayConfig {
