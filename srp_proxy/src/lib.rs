@@ -24,12 +24,13 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
+    time::Duration,
 };
 
 use ed25519_dalek::{Signature, Signer, SigningKey, pkcs8::DecodePrivateKey};
 use log::{debug, info};
 use quinn::crypto::rustls::QuicClientConfig;
-use quinn::{ClientConfig, Connection, Endpoint};
+use quinn::{ClientConfig, Connection, Endpoint, TransportConfig, VarInt};
 use shared::{
     config::ProxySettings,
     protocol::{self, GatewayResponse, Protocol, ProtocolError, ProxyConfigRequest},
@@ -121,25 +122,7 @@ pub async fn run_proxy(
     options: ProxyOptions,
     shutdown: CancellationToken,
 ) -> Result<(), ProxyError> {
-    let mut endpoint =
-        Endpoint::client(local_bind_addr(options.gateway)).map_err(ProxyError::Bind)?;
-
-    // Installing fails if a provider is already installed (e.g. when several
-    // proxies run in one process, as in tests). That is fine: keep it.
-    let _ = crypto_provider().install_default();
-
-    // TODO(SEC-2): the gateway's certificate is not verified.
-    let client_config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(
-        rustls::ClientConfig::builder()
-            .dangerous()
-            .with_custom_certificate_verifier(SkipServerVerification::new())
-            .with_no_client_auth(),
-    )?));
-    endpoint.set_default_client_config(client_config);
-
-    info!("connecting to {}", options.gateway);
-    let connection = endpoint.connect(options.gateway, "localhost")?.await?;
-    info!("connected to {}", connection.remote_address());
+    let (endpoint, connection) = connect(options.gateway).await?;
 
     authenticate_to_gateway(&connection, &options.signing_key, &options.name).await?;
     info!("successfully authenticated to gateway");
@@ -172,6 +155,46 @@ pub async fn run_proxy(
     Ok(())
 }
 
+/// Simultaneous client connections (= QUIC streams opened by the gateway)
+/// per TCP tunnel. quinn's default of 100 was too low for a reverse proxy
+/// (PERF-1).
+const MAX_CONCURRENT_STREAMS: u32 = 4096;
+const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
+const DATAGRAM_BUFFER_BYTES: usize = 1_048_576;
+
+/// Open the QUIC connection to the gateway, without any handshake.
+///
+/// Returns the endpoint too: it must stay alive as long as the connection.
+pub async fn connect(gateway: SocketAddr) -> Result<(Endpoint, Connection), ProxyError> {
+    let mut endpoint = Endpoint::client(local_bind_addr(gateway)).map_err(ProxyError::Bind)?;
+
+    // Installing fails if a provider is already installed (e.g. when several
+    // proxies run in one process, as in tests). That is fine: keep it.
+    let _ = crypto_provider().install_default();
+
+    let mut transport = TransportConfig::default();
+    transport.max_concurrent_bidi_streams(VarInt::from_u32(MAX_CONCURRENT_STREAMS));
+    transport.max_concurrent_uni_streams(VarInt::from_u32(0));
+    transport.keep_alive_interval(Some(KEEP_ALIVE_INTERVAL));
+    transport.datagram_receive_buffer_size(Some(DATAGRAM_BUFFER_BYTES));
+    transport.datagram_send_buffer_size(DATAGRAM_BUFFER_BYTES);
+
+    // TODO(SEC-2): the gateway's certificate is not verified.
+    let mut client_config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(
+        rustls::ClientConfig::builder()
+            .dangerous()
+            .with_custom_certificate_verifier(SkipServerVerification::new())
+            .with_no_client_auth(),
+    )?));
+    client_config.transport_config(Arc::new(transport));
+    endpoint.set_default_client_config(client_config);
+
+    info!("connecting to {gateway}");
+    let connection = endpoint.connect(gateway, "localhost")?.await?;
+    info!("connected to {}", connection.remote_address());
+    Ok((endpoint, connection))
+}
+
 /// Local address for the proxy's QUIC socket: any interface, any port, in
 /// the gateway's address family.
 ///
@@ -198,7 +221,13 @@ async fn authenticate_to_gateway(
     let result = async {
         protocol::send_hello(&mut send, name).await?;
         let nonce = protocol::recv_challenge(&mut recv).await?;
-        let signature: Signature = signing_key.sign(&nonce);
+        let mut binding = [0u8; protocol::CHANNEL_BINDING_SIZE];
+        connection
+            .export_keying_material(&mut binding, protocol::CHANNEL_BINDING_LABEL, b"")
+            .map_err(|_| {
+                ProtocolError::Io(std::io::Error::other("cannot derive TLS channel binding"))
+            })?;
+        let signature: Signature = signing_key.sign(&protocol::auth_message(&nonce, &binding));
         protocol::send_signature(&mut send, &signature.to_bytes()).await?;
         info!("Signature Sent");
 

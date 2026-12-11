@@ -23,7 +23,9 @@
 
 use e2e_tests::*;
 use shared::protocol::Protocol;
+use std::net::SocketAddr;
 use tokio::net::UdpSocket;
+use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
 async fn tcp_data_is_echoed_through_the_tunnel() {
@@ -66,7 +68,6 @@ async fn tcp_concurrent_connections_are_kept_apart() {
 }
 
 #[tokio::test]
-#[ignore = "BUG-3: gateway only finishes the QUIC send stream after both directions are done"]
 async fn tcp_half_close_reaches_the_application() {
     let tunnel = Tunnel::start(Protocol::Tcp).await;
 
@@ -160,7 +161,6 @@ async fn config_request_for_a_taken_tcp_port_is_rejected() {
 }
 
 #[tokio::test]
-#[ignore = "BUG-13: gateway drops the connection before the proxy has read the rejection"]
 async fn config_rejection_reason_reaches_the_proxy() {
     let gateway = start_gateway();
     let app = spawn_tcp_echo().await;
@@ -173,7 +173,7 @@ async fn config_rejection_reason_reaches_the_proxy() {
         .await
         .expect_err("config request for a taken port was accepted");
     assert!(
-        format!("{error:#}").contains("port already taken"),
+        format!("{error:#}").contains("cannot expose"),
         "unexpected error: {error:#}"
     );
 
@@ -186,5 +186,137 @@ async fn shutdown_stops_gateway_and_proxy_cleanly() {
     // Leave a connection open while shutting down.
     let _open = connect_with_retry(tunnel.exposed).await;
 
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn tcp_proxy_fails_when_the_gateway_goes_away() {
+    proxy_fails_when_the_gateway_goes_away(Protocol::Tcp).await;
+}
+
+#[tokio::test]
+async fn udp_proxy_fails_when_the_gateway_goes_away() {
+    proxy_fails_when_the_gateway_goes_away(Protocol::Udp).await;
+}
+
+/// A supervisor (systemd, Docker) only restarts the proxy if it exits with
+/// an error, so losing the tunnel must not look like a clean stop.
+async fn proxy_fails_when_the_gateway_goes_away(protocol: Protocol) {
+    let gateway = start_gateway();
+    let (key, app) = match protocol {
+        Protocol::Tcp => (SampleKey::Tcp, spawn_tcp_echo().await),
+        Protocol::Udp => (SampleKey::Udp, spawn_udp_echo().await),
+    };
+    let spec = ProxySpec::new(key, protocol, app);
+    let proxy = spawn_proxy(gateway.addr, &spec, CancellationToken::new());
+    let exposed = SocketAddr::from(([127, 0, 0, 1], spec.expose_port));
+    match protocol {
+        Protocol::Tcp => drop(connect_with_retry(exposed).await),
+        Protocol::Udp => drop(udp_roundtrip(exposed, b"up?").await.unwrap()),
+    }
+
+    gateway.shutdown.cancel();
+    let result = tokio::time::timeout(TIMEOUT, proxy)
+        .await
+        .expect("proxy did not notice that the gateway is gone")
+        .expect("proxy task panicked");
+    assert!(
+        result.is_err(),
+        "proxy reported success after losing the tunnel"
+    );
+}
+
+#[tokio::test]
+async fn udp_oversized_datagram_does_not_break_the_tunnel() {
+    let tunnel = Tunnel::start(Protocol::Udp).await;
+    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+
+    // Larger than any QUIC datagram (BUG-7): dropped, but nothing else breaks.
+    client
+        .send_to(&vec![0u8; 8000], tunnel.exposed)
+        .await
+        .unwrap();
+    let answer = udp_roundtrip_from(&client, tunnel.exposed, b"still there?")
+        .await
+        .unwrap();
+    assert_eq!(answer, b"still there?");
+
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn config_request_for_a_taken_udp_port_is_rejected_with_reason() {
+    let gateway = start_gateway();
+    let app = spawn_udp_echo().await;
+
+    let taken = std::net::UdpSocket::bind("127.0.0.1:0").unwrap();
+    let mut spec = ProxySpec::new(SampleKey::Udp, Protocol::Udp, app);
+    spec.expose_port = taken.local_addr().unwrap().port();
+
+    let error = run_proxy_to_completion(gateway.addr, &spec)
+        .await
+        .expect_err("config request for a taken UDP port was accepted");
+    assert!(
+        format!("{error:#}").contains("cannot expose"),
+        "unexpected error: {error:#}"
+    );
+
+    gateway.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn silent_peer_is_disconnected_after_the_handshake_timeout() {
+    let gateway = start_gateway_with(std::time::Duration::from_millis(300));
+    let (_endpoint, connection) = silent_connection(gateway.addr).await;
+
+    let reason = tokio::time::timeout(TIMEOUT, connection.closed())
+        .await
+        .expect("gateway kept a silent connection open");
+    assert!(
+        matches!(reason, quinn::ConnectionError::ApplicationClosed(_)),
+        "unexpected close reason: {reason}"
+    );
+
+    gateway.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn shutdown_is_not_blocked_by_a_pending_handshake() {
+    let gateway = start_gateway();
+    let (_endpoint, _connection) = silent_connection(gateway.addr).await;
+    tokio::time::sleep(std::time::Duration::from_millis(100)).await;
+
+    gateway.shutdown.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(3), gateway.handle)
+        .await
+        .expect("gateway shutdown waited for the handshake")
+        .expect("gateway task panicked")
+        .expect("gateway returned an error");
+}
+
+#[tokio::test]
+async fn tcp_more_than_100_simultaneous_connections() {
+    // quinn's default limit of 100 concurrent streams used to stall the
+    // 101st client (PERF-1).
+    let tunnel = Tunnel::start(Protocol::Tcp).await;
+
+    let mut open = Vec::new();
+    for _ in 0..150 {
+        open.push(connect_with_retry(tunnel.exposed).await);
+    }
+    // All are connected end to end: the last one gets an echo.
+    let answer = tcp_roundtrip(tunnel.exposed, b"number 151").await;
+    assert_eq!(answer, b"number 151");
+    let mut last = open.pop().unwrap();
+    let mut buf = [0u8; 4];
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
+    last.write_all(b"150?").await.unwrap();
+    tokio::time::timeout(TIMEOUT, last.read_exact(&mut buf))
+        .await
+        .expect("150th connection got no echo")
+        .unwrap();
+    assert_eq!(&buf, b"150?");
+
+    drop(open);
     tunnel.stop().await;
 }

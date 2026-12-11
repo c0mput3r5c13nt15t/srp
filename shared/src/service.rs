@@ -33,8 +33,8 @@ use crate::{
 ///
 /// While it runs, a healthchecks heartbeat is sent if `healthchecks` is
 /// configured or the `HEALTHCHECKS_URL` environment variable is set. When it
-/// ends, a final `log` ping ("<name> stopped") or `fail` ping ("<name>
-/// failed: <error chain>") is sent.
+/// ends, a final `log` ping (`"{name} stopped"`) or `fail` ping
+/// (`"{name} failed: {error chain}"`) is sent.
 pub async fn run<F, Fut, E>(
     name: &str,
     healthchecks: Option<Healthcheck>,

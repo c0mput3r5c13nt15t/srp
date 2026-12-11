@@ -19,6 +19,7 @@ services:
     container_name: srp_gateway
     volumes:
       - ./gateway.toml:/app/gateway.toml:ro
+      - ../examples/keys:/app/examples/keys:ro
     # The gateway opens the exposed ports (expose_port in the proxy configs).
     ports:
       - "127.0.0.1:8080:8080/tcp"
@@ -34,6 +35,7 @@ services:
     container_name: srp_proxy
     volumes:
       - ./proxy.toml:/app/proxy.toml:ro
+      - ../examples/keys:/app/examples/keys:ro
     depends_on:
       - srp_gateway
       - web
@@ -50,6 +52,7 @@ services:
     container_name: srp_proxy_udp
     volumes:
       - ./proxy-udp.toml:/app/proxy.toml:ro
+      - ../examples/keys:/app/examples/keys:ro
     depends_on:
       - srp_gateway
       - udp_echo
