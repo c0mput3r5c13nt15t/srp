@@ -20,9 +20,13 @@
 //! port gets its own bidirectional QUIC stream to the proxy.
 
 use anyhow::Result;
-use log::{error, info};
+use log::{debug, error, info};
 use quinn::Connection;
-use tokio::{net::TcpListener, task::JoinSet};
+use tokio::{
+    io::AsyncWriteExt,
+    net::{TcpListener, TcpStream},
+    task::JoinSet,
+};
 use tokio_util::sync::CancellationToken;
 
 pub async fn forward_tcp(
@@ -34,61 +38,72 @@ pub async fn forward_tcp(
 
     loop {
         tokio::select! {
-            // 1. Explicit shutdown (Ctrl+C)
             _ = shutdown.cancelled() => {
-                info!("[stream] shutdown received (token)");
+                info!("[tcp] shutdown received");
                 connection.close(0u32.into(), b"shutdown".as_ref());
                 break;
             }
 
-            // 2. QUIC connection closed by peer
             _ = connection.closed() => {
-                info!("[stream] shutdown received (connection closed)");
+                info!("[tcp] tunnel closed by proxy");
                 break;
             }
 
-            // 3. Accept TCP connections
             accept = listener.accept() => {
-                let (tcp_stream, _) = match accept {
+                let (client, peer) = match accept {
                     Ok(v) => v,
                     Err(e) => {
-                        error!("[stream] accept error: {e}");
+                        error!("[tcp] accept error: {e}");
                         continue;
                     }
                 };
-
-                let conn = connection.clone();
-
+                debug!("[tcp] client {peer} connected");
+                let connection = connection.clone();
                 tasks.spawn(async move {
-                    let result = async {
-                        let (mut send, mut recv) = conn.open_bi().await?;
-
-                        let (mut r, mut w) = tcp_stream.into_split();
-
-                        let up = tokio::io::copy(&mut r, &mut send);
-                        let down = tokio::io::copy(&mut recv, &mut w);
-
-                        tokio::try_join!(up, down)?;
-
-                        send.finish()?;
-                        Ok::<(), anyhow::Error>(())
-                    }
-                    .await;
-
-                    if let Err(e) = result {
-                        error!("[stream tasks] error: {e:?}");
+                    if let Err(e) = tunnel_client(connection, client).await {
+                        debug!("[tcp] client {peer}: {e}");
                     }
                 });
+            }
+
+            // Reap finished connections, otherwise their results pile up
+            // in the JoinSet for as long as the tunnel lives (BUG-15).
+            Some(res) = tasks.join_next(), if !tasks.is_empty() => {
+                if let Err(e) = res {
+                    error!("[tcp] task join error: {e:?}");
+                }
             }
         }
     }
 
-    // 4. Drain all active stream tasks
     while let Some(res) = tasks.join_next().await {
         if let Err(e) = res {
-            error!("[stream] task join error: {e:?}");
+            error!("[tcp] task join error: {e:?}");
         }
     }
 
+    Ok(())
+}
+
+/// Forward one client connection over its own QUIC stream.
+///
+/// Each direction is closed as soon as it ends, so a half-close by either
+/// side (e.g. a request followed by `shutdown(SHUT_WR)`) reaches the other
+/// side (BUG-3).
+async fn tunnel_client(connection: Connection, client: TcpStream) -> Result<()> {
+    let (mut send, mut recv) = connection.open_bi().await?;
+    let (mut client_r, mut client_w) = client.into_split();
+
+    let client_to_tunnel = async {
+        tokio::io::copy(&mut client_r, &mut send).await?;
+        send.finish()?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let tunnel_to_client = async {
+        tokio::io::copy(&mut recv, &mut client_w).await?;
+        client_w.shutdown().await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::try_join!(client_to_tunnel, tunnel_to_client)?;
     Ok(())
 }

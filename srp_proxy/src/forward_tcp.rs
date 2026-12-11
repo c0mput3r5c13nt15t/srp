@@ -19,81 +19,85 @@
 //! Proxy side of TCP forwarding: every QUIC stream opened by the gateway
 //! becomes a TCP connection to the application.
 
-use log::{error, info};
-use quinn::Connection;
+use anyhow::Result;
+use log::{debug, error, info};
+use quinn::{Connection, ConnectionError};
 use std::net::SocketAddr;
 use tokio::{io::AsyncWriteExt, net::TcpStream, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
-async fn handle_tcp_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
-    app_addr: SocketAddr,
-) {
-    let result = async {
-        let tcp = TcpStream::connect(app_addr).await?;
-        let (mut tcp_r, mut tcp_w) = tcp.into_split();
-
-        let quic_to_tcp = async {
-            tokio::io::copy(&mut recv, &mut tcp_w).await?;
-            tcp_w.shutdown().await
-        };
-
-        let tcp_to_quic = async {
-            tokio::io::copy(&mut tcp_r, &mut send).await?;
-            send.finish()?;
-            Ok::<_, std::io::Error>(())
-        };
-
-        tokio::try_join!(quic_to_tcp, tcp_to_quic)?;
-
-        Ok::<(), anyhow::Error>(())
-    }
-    .await;
-
-    if let Err(e) = result {
-        error!("tcp proxy stream error: {e}");
-    }
-}
-
+/// Accept the streams the gateway opens (one per client connection) and
+/// connect each to the application.
+///
+/// Returns `Ok` when stopped via `shutdown`, and an error if the tunnel is
+/// lost, so that the process exits with a failure status and a supervisor
+/// (systemd, Docker) can restart it.
 pub async fn forward_tcp(
     connection: Connection,
     app_addr: SocketAddr,
     shutdown: CancellationToken,
-) -> anyhow::Result<()> {
+) -> Result<()> {
     let mut tasks = JoinSet::new();
 
-    loop {
+    let result = loop {
         tokio::select! {
             _ = shutdown.cancelled() => {
-                info!("shutdown received, closing QUIC connection");
+                info!("[tcp] shutdown received, closing tunnel");
                 connection.close(0u32.into(), b"proxy shutdown".as_ref());
-                break;
+                break Ok(());
             }
 
             accept = connection.accept_bi() => {
                 let (send, recv) = match accept {
                     Ok(v) => v,
-                    Err(e) => {
-                        error!("accept_bi error: {e}");
-                        break;
-                    }
+                    Err(ConnectionError::LocallyClosed) => break Ok(()),
+                    Err(e) => break Err(anyhow::Error::new(e).context("tunnel lost")),
                 };
-
-                let addr = app_addr;
-
                 tasks.spawn(async move {
-                    handle_tcp_stream(send, recv, addr).await;
+                    if let Err(e) = tunnel_stream(send, recv, app_addr).await {
+                        debug!("[tcp] stream to application {app_addr}: {e}");
+                    }
                 });
             }
+
+            // Reap finished streams so the JoinSet does not grow (BUG-15).
+            Some(res) = tasks.join_next(), if !tasks.is_empty() => {
+                if let Err(e) = res {
+                    error!("[tcp] task join error: {e}");
+                }
+            }
         }
-    }
+    };
 
     while let Some(res) = tasks.join_next().await {
         if let Err(e) = res {
-            error!("task join error: {e}");
+            error!("[tcp] task join error: {e}");
         }
     }
 
+    result
+}
+
+/// Connect one tunnelled stream to the application. Each direction is
+/// closed as soon as it ends, so half-closes are forwarded.
+async fn tunnel_stream(
+    mut send: quinn::SendStream,
+    mut recv: quinn::RecvStream,
+    app_addr: SocketAddr,
+) -> Result<()> {
+    let app = TcpStream::connect(app_addr).await?;
+    let (mut app_r, mut app_w) = app.into_split();
+
+    let tunnel_to_app = async {
+        tokio::io::copy(&mut recv, &mut app_w).await?;
+        app_w.shutdown().await?;
+        Ok::<_, anyhow::Error>(())
+    };
+    let app_to_tunnel = async {
+        tokio::io::copy(&mut app_r, &mut send).await?;
+        send.finish()?;
+        Ok::<_, anyhow::Error>(())
+    };
+    tokio::try_join!(tunnel_to_app, app_to_tunnel)?;
     Ok(())
 }

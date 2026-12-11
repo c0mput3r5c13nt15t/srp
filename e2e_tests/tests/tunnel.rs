@@ -66,7 +66,6 @@ async fn tcp_concurrent_connections_are_kept_apart() {
 }
 
 #[tokio::test]
-#[ignore = "BUG-3: gateway only finishes the QUIC send stream after both directions are done"]
 async fn tcp_half_close_reaches_the_application() {
     let tunnel = Tunnel::start(Protocol::Tcp).await;
 
@@ -187,4 +186,33 @@ async fn shutdown_stops_gateway_and_proxy_cleanly() {
     let _open = connect_with_retry(tunnel.exposed).await;
 
     tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn proxy_fails_when_the_gateway_goes_away() {
+    // A supervisor (systemd, Docker) only restarts the proxy if it exits
+    // with an error, so losing the tunnel must not look like a clean stop.
+    let gateway = start_gateway();
+    let app = spawn_tcp_echo().await;
+    let spec = ProxySpec::new(SampleKey::Tcp, Protocol::Tcp, app);
+    let proxy = spawn_proxy(
+        gateway.addr,
+        &spec,
+        tokio_util::sync::CancellationToken::new(),
+    );
+    connect_with_retry(std::net::SocketAddr::from((
+        [127, 0, 0, 1],
+        spec.expose_port,
+    )))
+    .await;
+
+    gateway.shutdown.cancel();
+    let result = tokio::time::timeout(TIMEOUT, proxy)
+        .await
+        .expect("proxy did not notice that the gateway is gone")
+        .expect("proxy task panicked");
+    assert!(
+        result.is_err(),
+        "proxy reported success after losing the tunnel"
+    );
 }
