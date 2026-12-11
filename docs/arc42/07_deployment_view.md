@@ -66,6 +66,16 @@ Both components are configured via TOML files. The configuration defines:
 - public exposure target
 - protocol type
 
+## Packaging and operation
+
+| Option | Description | Guide |
+|---|---|---|
+| Linux binaries | Built by CI for every commit on `main` (prerelease on GitHub) | [Installation](../user/installation.md) |
+| systemd service | One unit per component; restarts the proxy after network interruptions | [systemd](../user/systemd.md) |
+| Docker images | Multi-stage build, slim Debian runtime, non-root user | [Docker](../user/docker.md) |
+
+The gateway needs one UDP port for the tunnel (QUIC, `bind_port`) plus the exposed ports. The proxy only needs outbound UDP to the gateway; no inbound port is opened in the private network.
+
 ## Summary
 
 The deployment view reflects the main design idea of the project: keep the service private, host the relay publicly, and connect both through a secure tunnel. This creates a lightweight and understandable self-hosted deployment model.

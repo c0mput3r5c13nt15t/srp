@@ -43,29 +43,29 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 
 | Module | Responsibility |
 |---|---|
-| `lib.rs` | `Gateway::bind` / `local_addr` / `run`: accept loop. Per connection, `serve_proxy` runs the handshake, binds the exposed TCP/UDP port and starts forwarding. `GatewayError`. |
-| `auth.rs` | Gateway side of the challenge-response authentication (Ed25519), `AuthError`. |
+| `lib.rs` | `Gateway::bind` / `local_addr` / `run`: accept loop. Per connection, `serve_proxy` runs the handshake (with timeout), binds the exposed TCP/UDP port before confirming it, and starts forwarding. `GatewayError`. |
+| `auth.rs` | Gateway side of the challenge-response authentication (Ed25519, bound to the TLS session). `KeyStore`: the proxies' public keys, loaded once at startup. `AuthError`, `KeyError`. |
 | `endpoint.rs` | QUIC server endpoint: self-signed certificate, transport settings. |
 | `forward_tcp.rs` | Accepts client TCP connections and tunnels each over its own QUIC stream. |
-| `forward_udp.rs` | Maps client addresses to client ids and tunnels datagrams. |
+| `forward_udp.rs` | `ClientTable`: maps client addresses to client ids, with idle timeout and size limit; tunnels datagrams. |
 | `main.rs` | CLI → `GatewayConfig` → `shared::service::run(Gateway…)`. |
 
 ### Whitebox `srp_proxy`
 
 | Module | Responsibility |
 |---|---|
-| `lib.rs` | `run_proxy(ProxyOptions, shutdown)`: connect, authenticate, send the config request, then forward. `ProxyOptions::from_settings` reads the private key. `ProxyError`. |
+| `lib.rs` | `connect` (QUIC connection incl. transport settings), `run_proxy(ProxyOptions, shutdown)`: connect, authenticate, send the config request, then forward. `ProxyOptions::from_settings` reads the private key. `ProxyError`. |
 | `certificate_validation.rs` | Certificate verifier for the gateway connection (currently accepts any certificate, see SEC-2). |
 | `forward_tcp.rs` | Turns each QUIC stream opened by the gateway into a TCP connection to the application. |
-| `forward_udp.rs` | One UDP socket to the application per client id. |
+| `forward_udp.rs` | One UDP socket to the application per client id, closed after 120 s without traffic. |
 | `main.rs` | CLI → `ProxyConfig` → `shared::service::run(run_proxy…)`. |
 
 ### Whitebox `shared`
 
 | Module | Responsibility |
 |---|---|
-| `protocol` | Wire format of the control protocol: message types, one function per handshake step, `ProtocolError`. Generic over `AsyncRead`/`AsyncWrite`. |
-| `datagram` | `encode`/`decode` of the UDP framing. |
+| `protocol` | Wire format of the control protocol: message types, one function per handshake step, the signed authentication message, `ProtocolError`. Generic over `AsyncRead`/`AsyncWrite`. |
+| `datagram` | `encode`/`decode` of the UDP framing; limits for UDP client state. |
 | `config` | Config file structs, `load<T>()`, `ConfigError`, healthchecks fallback (`HEALTHCHECKS_URL`). |
 | `cli` | Command line arguments (shared by both binaries). |
 | `logging` | Logging to stdout and, optionally, a file. |

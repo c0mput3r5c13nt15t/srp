@@ -34,3 +34,28 @@ The implementation is in Rust because the project is a networking-heavy, concurr
 ## Decision 6: support both TCP and UDP
 
 The system is not limited to HTTP-style traffic. It supports both stream-based and datagram-based services, which fits the self-hosting use case.
+
+## Decision 7: bind the proxy's signature to the TLS session
+
+**Context:** the proxy authenticates by signing a nonce from the gateway. The proxy does not verify the gateway's certificate yet (a new self-signed certificate is created on every start). A man in the middle could relay the nonce and the signature between the proxy and the real gateway and take over the session.
+
+**Decision:** the proxy signs `context ‖ nonce ‖ channel binding`. Both sides derive the channel binding from their own TLS session with the TLS exporter (label `EXPORTER-srp-proxy-authentication-v1`).
+
+**Consequences:** a relayed signature is invalid, without any extra configuration. Gateway and proxy of different protocol versions are incompatible. The proxy still cannot tell a fake gateway from the real one; that needs certificate pinning (chapter 11, SEC-2).
+
+## Decision 8: no reconnect loop in the proxy, rely on the supervisor
+
+**Context:** the proxy must recover from network interruptions (chapter 1). A reconnect loop inside the proxy would duplicate what systemd and Docker already do well (backoff, logging, restart limits).
+
+**Decision:** for v1 the proxy exits with an error status when the tunnel is lost, and the deployment guides configure a restart policy (`Restart=on-failure`, `restart: unless-stopped`).
+
+**Consequences:** simple, predictable behaviour and one place to configure restarts. A short downtime (restart delay plus handshake) after each interruption. A built-in reconnect can be added later without changing the protocol.
+
+## Decision 9: bind the exposed port before confirming the config request
+
+**Context:** the gateway used to check whether a port is free and bind it later. That check was racy and incomplete (TCP only, 127.0.0.1 only).
+
+**Decision:** the gateway binds the requested TCP or UDP port first and only then confirms the request. If binding fails, the proxy receives the reason.
+
+**Consequences:** the answer is always right, and errors such as "address already in use" reach the operator of the proxy.
+

@@ -14,7 +14,7 @@ The architecture is documented with the [arc42](https://arc42.org) template in [
 | [05 Building Block View](docs/arc42/05_building_block_view.md) | Crates, modules and their interfaces |
 | [06 Runtime View](docs/arc42/06_runtime_view.md) | Registration, TCP, UDP and shutdown flows |
 | [07 Deployment View](docs/arc42/07_deployment_view.md) | Topology and deployment variants |
-| [08 Concepts](docs/arc42/08_concepts.md) | Cross-cutting concepts (*still template*; see the conventions below) |
+| [08 Concepts](docs/arc42/08_concepts.md) | Security, error handling, lifecycle, logging, configuration, testing |
 | [09 Architecture Decisions](docs/arc42/09_architecture_decisions.md) | Decisions made so far. Don't silently reverse them. |
 | [10 Quality Requirements](docs/arc42/10_quality_requirements.md) | Security, reliability, performance, transparency, operability, maintainability |
 | [11 Risks and Technical Debts](docs/arc42/11_technical_risks.md) | Prioritised list of known security risks, bugs, performance issues and tech debt |
@@ -101,7 +101,7 @@ Defined once in `shared::protocol` (the module docs describe the handshake); arc
 
 **Security invariant in `srp_gateway::auth`:** the gateway must not reveal *why* authentication failed. An unknown proxy name must give the same answer, with the same timing, as a wrong signature. Keys are loaded once at startup (`KeyStore`), so authentication does no I/O. Unknown names are checked against a random placeholder key and then always rejected. Always use `verify_strict`, never `verify` (SEC-1 in ch. 11).
 
-## Code conventions (candidates for arc42 ch. 8)
+## Code conventions (see also arc42 ch. 8)
 
 - **License header**: every `.rs` file starts with the AGPL-3.0 header block ("SRP - Secure Reverse Proxy, Copyright (C) 2026 SRP Team"). Add it to new files.
 - **Errors**: libraries (`shared`, `srp_gateway`, `srp_proxy` `lib.rs`) return typed `thiserror` enums (`ProtocolError`, `ConfigError`, `GatewayError`, `AuthError`, `ProxyError`). `anyhow` is only used in `main.rs` and, for now, inside the forwarding loops. No `unwrap()`/`expect()` on runtime input. Format error chains with `shared::service::error_chain`.

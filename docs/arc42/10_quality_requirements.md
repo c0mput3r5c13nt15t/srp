@@ -27,3 +27,21 @@ The deployment must remain simple enough for self-hosted use. Clear configuratio
 ## Maintainability
 
 The system should remain easy to understand and extend as the project grows. This is supported by modular separation between gateway, proxy, and shared logic.
+
+## Quality scenarios
+
+| ID | Quality | Scenario (stimulus → expected response) | Checked by |
+|---|---|---|---|
+| Q-1 | Security | A peer with an unknown proxy name sends forged signatures → it is never accepted | unit test `rejects_forged_signature_for_weak_placeholder_key` |
+| Q-2 | Security | A peer sends a wrong signature or an unknown name → identical answer, no hint which one | unit test `rejects_unknown_proxy_with_the_same_answer` |
+| Q-3 | Security | A man in the middle relays a valid signature from another TLS session → rejected | unit test `rejects_signature_relayed_from_another_tls_session` |
+| Q-4 | Security | A peer connects and stays silent → disconnected after the handshake timeout | e2e `silent_peer_is_disconnected_after_the_handshake_timeout` |
+| Q-5 | Security | Datagrams from thousands of spoofed sources → memory bounded (4,096 clients, 120 s idle timeout) | unit tests of the UDP client table |
+| Q-6 | Reliability | The gateway goes away → the proxy exits with an error so its supervisor restarts it | e2e `*_proxy_fails_when_the_gateway_goes_away` |
+| Q-7 | Reliability | A client sends a datagram that is too large or a malformed frame arrives → dropped, tunnel keeps working | e2e `udp_oversized_datagram_does_not_break_the_tunnel` |
+| Q-8 | Reliability | The requested port is taken → the proxy receives the reason and exits with an error | e2e `config_request_for_a_taken_*_port_is_rejected*` |
+| Q-9 | Reliability | Ctrl+C while connections or handshakes are open → both components stop promptly and cleanly | e2e `shutdown_*` |
+| Q-10 | Performance | 150 simultaneous TCP connections through one tunnel → all served | e2e `tcp_more_than_100_simultaneous_connections` |
+| Q-11 | Transparency | A client half-closes its TCP connection → the application sees EOF and can still answer | e2e `tcp_half_close_reaches_the_application` |
+| Q-12 | Operability | Gateway, proxy and application in separate networks (Docker or namespaces) → HTTP and UDP work | `testing/netns-e2e.sh` (CI), `testing/compose.yml` |
+
