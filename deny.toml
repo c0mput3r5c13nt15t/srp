@@ -1,0 +1,40 @@
+# cargo-deny configuration, checked in CI (job "dependencies").
+# Run locally: cargo install --locked cargo-deny && cargo deny check
+# Docs: https://embarkstudios.github.io/cargo-deny/
+
+[graph]
+targets = ["x86_64-unknown-linux-gnu"]
+
+[advisories]
+# Fail on vulnerabilities, unmaintained and unsound crates (RustSec).
+# To accept an advisory, add its ID with a reason:
+# ignore = [{ id = "RUSTSEC-0000-0000", reason = "…" }]
+ignore = []
+
+[licenses]
+# Licenses compatible with distributing SRP under the AGPL-3.0.
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+    "Zlib",
+]
+confidence-threshold = 0.9
+
+[licenses.private]
+# The workspace crates are not published.
+ignore = true
+
+[bans]
+# Several versions of the same crate are common in the async ecosystem;
+# report them, but don't fail.
+multiple-versions = "warn"
+wildcards = "deny"
+allow-wildcard-paths = true
+
+[sources]
+unknown-registry = "deny"
+unknown-git = "deny"
+allow-registry = ["https://github.com/rust-lang/crates.io-index"]
