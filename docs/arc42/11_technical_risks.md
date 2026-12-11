@@ -50,6 +50,7 @@ Everything not listed here is fixed. Known limitations of the v1 release candida
 | BUG-14 | P2 | ~~The `HEALTHCHECKS_URL` fallback from #59 (`resolve_healthchecks`) was never called. The env variable was ignored and URLs were not trimmed.~~ **Fixed**: `shared::service::run` resolves it for both binaries. | `shared/src/config.rs`, `shared/src/service.rs` | – |
 | BUG-15 | P2 | **Fixed.** Finished per-connection TCP tasks were only removed from the `JoinSet` when the tunnel closed, so a long-running tunnel kept the result of every client connection it ever had (memory leak). | `*/forward_tcp.rs` | Reap finished tasks in the `select!` loop. |
 | BUG-16 | P2 | **Fixed.** **SIGTERM kills the process without a clean shutdown.** Only Ctrl+C (SIGINT) was handled, but `systemctl stop` and `docker stop` send SIGTERM. The process died without closing the tunnel (proxies only noticed it through the idle timeout) and without the final healthchecks ping. | `shared/src/service.rs` | Treat SIGTERM like SIGINT (`shutdown_signal`). |
+| BUG-17 | P2 | **Fixed** (e2e test `proxy_shutdown_is_not_blocked_while_connecting`). **The proxy ignores a shutdown while it sets up the tunnel.** Connecting, authentication and the config request did not watch the shutdown token. With an unreachable gateway, SIGINT/SIGTERM only took effect after the QUIC timeout (30 s); `docker stop` killed the proxy with SIGKILL after 10 s. | `srp_proxy/src/lib.rs` (`run_proxy`) | Run the setup inside `select!` with the shutdown token. |
 
 ## 11.3 Performance
 
