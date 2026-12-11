@@ -5,9 +5,6 @@ Guidance for AI coding agents (and humans) working in this repository.
 ## Architecture documentation: arc42
 
 The architecture is documented with the [arc42](https://arc42.org) template in [docs/arc42/](docs/arc42/). Treat it as the **source of truth**. Read the relevant chapter before you design a change, and keep it up to date afterwards (see "Keeping arc42 in sync" below).
-
-> If `docs/arc42/` is missing, the docs have not been merged yet. They are on branch `50-documentation-document-architecture`. Read them with `git show origin/50-documentation-document-architecture:docs/arc42/<file>`.
-
 | Chapter | Use it for |
 |---|---|
 | [01 Introduction and Goals](docs/arc42/01_introduction_and_goals.md) | Requirements (MoSCoW), quality goals, stakeholders. Check here whether a feature is in scope. |
