@@ -23,9 +23,14 @@ set -euo pipefail
 REPO=$(cd "$(dirname "$0")/.." && pwd)
 BIN_DIR=$(realpath "${1:-$REPO/target/debug}")
 
-# Re-run this script inside a fresh user + network + mount namespace.
+# Re-run this script inside a fresh network + mount namespace. Without root,
+# a user namespace provides the privileges. As root (e.g. in CI), skip it:
+# root in a user namespace cannot enter directories of unmapped users such
+# as /home/runner (mode 750), so it could not even execute this script.
 if [[ "${SRP_NETNS_INSIDE:-}" != 1 ]]; then
-    exec env SRP_NETNS_INSIDE=1 unshare --map-root-user --net --mount "$0" "$BIN_DIR"
+    userns=(--map-root-user)
+    [[ $EUID -eq 0 ]] && userns=()
+    exec env SRP_NETNS_INSIDE=1 unshare "${userns[@]}" --net --mount "$0" "$BIN_DIR"
 fi
 
 WORK=$(mktemp -d)
