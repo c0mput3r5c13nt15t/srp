@@ -24,11 +24,11 @@ use std::{
     net::{IpAddr, SocketAddr},
     path::PathBuf,
     sync::Arc,
+    time::Duration,
 };
 
-use log::{debug, error, info, warn};
-use port_check::is_local_port_free;
-use quinn::{Connection, Endpoint};
+use log::{error, info, warn};
+use quinn::{Connection, Endpoint, VarInt};
 use shared::protocol::{self, GatewayResponse, Protocol, ProtocolError, ProxyConfigRequest};
 use thiserror::Error;
 use tokio::{
@@ -92,7 +92,12 @@ enum HandshakeError {
 pub struct Gateway {
     endpoint: Endpoint,
     keys: Arc<KeyStore>,
+    handshake_timeout: Duration,
 }
+
+/// How long a connected proxy may take to authenticate and send its config
+/// request (SEC-4).
+pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl Gateway {
     /// Load the proxies' public keys and bind the QUIC endpoint the proxies
@@ -103,7 +108,14 @@ impl Gateway {
         Ok(Self {
             endpoint,
             keys: Arc::new(keys),
+            handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
         })
+    }
+
+    /// Change the handshake timeout (default [`DEFAULT_HANDSHAKE_TIMEOUT`]).
+    pub fn with_handshake_timeout(mut self, timeout: Duration) -> Self {
+        self.handshake_timeout = timeout;
+        self
     }
 
     /// The address the QUIC endpoint is bound to.
@@ -129,12 +141,26 @@ impl Gateway {
                     };
                     let keys = Arc::clone(&self.keys);
                     let shutdown = shutdown.clone();
+                    let handshake_timeout = self.handshake_timeout;
                     tasks.spawn(async move {
-                        match incoming.await {
-                            Ok(connection) => serve_proxy(connection, &keys, shutdown).await,
-                            Err(e) => error!("connection failed: {e}"),
+                        let connection = tokio::select! {
+                            _ = shutdown.cancelled() => return,
+                            connection = incoming => connection,
+                        };
+                        match connection {
+                            Ok(connection) => {
+                                serve_proxy(connection, &keys, handshake_timeout, shutdown).await
+                            }
+                            Err(e) => warn!("incoming connection failed: {e}"),
                         }
                     });
+                }
+
+                // Reap finished sessions, including failed handshakes (BUG-15).
+                Some(res) = tasks.join_next(), if !tasks.is_empty() => {
+                    if let Err(e) = res {
+                        error!("task error: {e:?}");
+                    }
                 }
             }
         }
@@ -152,94 +178,127 @@ impl Gateway {
 
 /// Serve one connected proxy: handshake, then forward traffic until the
 /// tunnel closes or `shutdown` is cancelled.
-async fn serve_proxy(connection: Connection, keys: &KeyStore, shutdown: CancellationToken) {
+async fn serve_proxy(
+    connection: Connection,
+    keys: &KeyStore,
+    handshake_timeout: Duration,
+    shutdown: CancellationToken,
+) {
     info!("connection from {}", connection.remote_address());
 
-    let config = match handshake(&connection, keys).await {
-        Ok(config) => config,
-        Err(e) => {
-            warn!("{}", shared::service::error_chain(&e));
+    // SEC-4: a peer that never completes the handshake must not hold the
+    // connection forever. BUG-5: nor may it delay shutdown.
+    let handshake = tokio::select! {
+        _ = shutdown.cancelled() => {
+            connection.close(CLOSE_SHUTDOWN, b"gateway shutting down");
+            return;
+        }
+        result = tokio::time::timeout(handshake_timeout, handshake(&connection, keys)) => result,
+    };
+    let exposed = match handshake {
+        Ok(Ok(exposed)) => exposed,
+        Ok(Err(e)) => {
+            warn!(
+                "handshake with {} failed: {}",
+                connection.remote_address(),
+                shared::service::error_chain(&e)
+            );
+            connection.close(CLOSE_HANDSHAKE_FAILED, b"handshake failed");
+            return;
+        }
+        Err(_) => {
+            warn!(
+                "handshake with {} timed out after {handshake_timeout:?}",
+                connection.remote_address()
+            );
+            connection.close(CLOSE_HANDSHAKE_FAILED, b"handshake timed out");
             return;
         }
     };
 
-    let addr = SocketAddr::new(IpAddr::V4(config.expose_addr), config.expose_port);
-    match config.protocol {
-        Protocol::Tcp => {
-            let listener = match TcpListener::bind(addr).await {
-                Ok(l) => l,
-                Err(e) => {
-                    error!("bind failed {addr}: {e}");
-                    return;
-                }
-            };
-            info!("listening on {addr}/tcp");
-            if let Err(e) = forward_tcp(connection, listener, shutdown).await {
-                error!("tcp proxy error: {e:?}");
-            }
-        }
-        Protocol::Udp => {
-            let socket = match UdpSocket::bind(addr).await {
-                Ok(s) => s,
-                Err(e) => {
-                    error!("bind failed {addr}: {e}");
-                    return;
-                }
-            };
-            info!("listening on {addr}/udp");
-            if let Err(e) = forward_udp(connection, socket, shutdown).await {
-                error!("udp proxy error: {e:?}");
-            }
-        }
+    let result = match exposed {
+        Exposed::Tcp(listener) => forward_tcp(connection, listener, shutdown).await,
+        Exposed::Udp(socket) => forward_udp(connection, socket, shutdown).await,
+    };
+    if let Err(e) = result {
+        error!("forwarding error: {e:#}");
     }
 }
 
+/// QUIC application close codes used by the gateway.
+const CLOSE_SHUTDOWN: VarInt = VarInt::from_u32(0);
+const CLOSE_HANDSHAKE_FAILED: VarInt = VarInt::from_u32(1);
+
+/// The port the gateway opened for a proxy.
+#[derive(Debug)]
+enum Exposed {
+    Tcp(TcpListener),
+    Udp(UdpSocket),
+}
+
 /// Run the control handshake (authentication, then config request) with a
-/// freshly connected proxy.
-async fn handshake(
-    connection: &Connection,
-    keys: &KeyStore,
-) -> Result<ProxyConfigRequest, HandshakeError> {
+/// freshly connected proxy. On success, the requested port is already bound.
+async fn handshake(connection: &Connection, keys: &KeyStore) -> Result<Exposed, HandshakeError> {
     let (mut send, mut recv) = connection.accept_bi().await?;
-    let name = authenticate_proxy(&mut recv, &mut send, keys).await?;
+    let auth = authenticate_proxy(&mut recv, &mut send, keys).await;
+    if auth.is_err() {
+        deliver(send).await;
+    }
+    let name = auth?;
     info!(
         "proxy {name} at {} authenticated",
         connection.remote_address()
     );
 
     let (mut send, mut recv) = connection.accept_bi().await?;
-    receive_configuration_from_proxy(&mut recv, &mut send)
-        .await
-        .map_err(HandshakeError::Config)
+    let result = expose_requested_port(&mut recv, &mut send).await;
+    if result.is_err() {
+        deliver(send).await;
+    }
+    result.map_err(HandshakeError::Config)
 }
 
-/// Receive the proxy's config request on its second control stream and
-/// answer whether the gateway can serve it.
-async fn receive_configuration_from_proxy<R, W>(
-    recv: &mut R,
-    send: &mut W,
-) -> Result<ProxyConfigRequest, ProtocolError>
+/// Wait (briefly) until the proxy has received everything sent on `send`.
+///
+/// Used before closing the connection after a rejection: closing right away
+/// discards data still in flight, and the proxy never learns why it was
+/// rejected (BUG-13).
+async fn deliver(send: quinn::SendStream) {
+    let _ = tokio::time::timeout(Duration::from_secs(2), send.stopped()).await;
+}
+
+/// Receive the proxy's config request on its second control stream, open
+/// the requested port and tell the proxy whether that worked.
+///
+/// The port is bound *before* the answer is sent, so the answer is always
+/// right (BUG-4: a separate "is the port free?" check was racy and only
+/// covered TCP on 127.0.0.1).
+async fn expose_requested_port<R, W>(recv: &mut R, send: &mut W) -> Result<Exposed, ProtocolError>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    let config: ProxyConfigRequest = protocol::recv_message(recv).await?;
+    let request: ProxyConfigRequest = protocol::recv_message(recv).await?;
+    info!("received config request from proxy: {request:?}");
 
-    info!("received config request from proxy: {:?}", config);
-
-    // Early check, so the proxy gets an error before the gateway tries to
-    // bind. TODO(BUG-4): racy, only checks TCP on 127.0.0.1.
-    let response = if config.protocol == Protocol::Tcp && !is_local_port_free(config.expose_port) {
-        debug!("pre-check: requested port is already taken");
-        GatewayResponse::error("port already taken")
-    } else {
-        debug!("pre-check: config request is valid");
-        GatewayResponse::success()
+    let addr = SocketAddr::new(IpAddr::V4(request.expose_addr), request.expose_port);
+    let bound = match request.protocol {
+        Protocol::Tcp => TcpListener::bind(addr).await.map(Exposed::Tcp),
+        Protocol::Udp => UdpSocket::bind(addr).await.map(Exposed::Udp),
     };
+    let protocol = format!("{:?}", request.protocol).to_lowercase();
 
-    debug!("sending response to config request: {response:?}");
-    protocol::send_message(send, &response).await?;
-
-    response.into_result()?;
-    Ok(config)
+    match bound {
+        Ok(exposed) => {
+            protocol::send_message(send, &GatewayResponse::success()).await?;
+            info!("listening on {addr}/{protocol}");
+            Ok(exposed)
+        }
+        Err(e) => {
+            let response = GatewayResponse::error(format!("cannot expose {addr}/{protocol}: {e}"));
+            warn!("rejecting config request: {response:?}");
+            protocol::send_message(send, &response).await?;
+            Err(response.into_result().unwrap_err())
+        }
+    }
 }

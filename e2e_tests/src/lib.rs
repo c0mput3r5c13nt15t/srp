@@ -113,11 +113,17 @@ pub struct TestGateway {
 }
 
 pub fn start_gateway() -> TestGateway {
+    start_gateway_with(srp_gateway::DEFAULT_HANDSHAKE_TIMEOUT)
+}
+
+pub fn start_gateway_with(handshake_timeout: Duration) -> TestGateway {
     let pubkeys = [SampleKey::Tcp, SampleKey::Udp]
         .map(|key| (key.proxy_name().to_owned(), key.public_key_path()))
         .into();
 
-    let gateway = Gateway::bind(SocketAddr::from((LOCALHOST, 0)), pubkeys).expect("bind gateway");
+    let gateway = Gateway::bind(SocketAddr::from((LOCALHOST, 0)), pubkeys)
+        .expect("bind gateway")
+        .with_handshake_timeout(handshake_timeout);
     let addr = gateway.local_addr().expect("gateway address");
     let shutdown = CancellationToken::new();
     let run = gateway.run(shutdown.clone());
@@ -356,4 +362,11 @@ pub async fn udp_roundtrip_from(
     })
     .await
     .context("udp roundtrip timed out")?
+}
+
+/// A QUIC connection to the gateway that never starts the handshake.
+pub async fn silent_connection(gateway: SocketAddr) -> (quinn::Endpoint, quinn::Connection) {
+    srp_proxy::connect(gateway)
+        .await
+        .expect("connect to gateway")
 }

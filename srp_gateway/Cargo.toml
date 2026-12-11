@@ -12,7 +12,6 @@ shared.workspace = true
 anyhow.workspace = true
 ed25519-dalek.workspace = true
 log.workspace = true
-port_check.workspace = true
 quinn.workspace = true
 rand.workspace = true
 rcgen.workspace = true
