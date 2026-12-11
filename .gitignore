@@ -1,3 +1,7 @@
 **/target
 Cargo.lock
 *.log
+
+# Claude Code personal files
+.claude/settings.local.json
+CLAUDE.local.md
