@@ -78,6 +78,8 @@ pub async fn ping(
                 return;
             }
             Err(e) => {
+                // The ping URL contains a secret: keep it out of the logs (SEC-7).
+                let e = e.without_url();
                 warn!("healthchecks ping {kind:?} failed (attempt {attempt}/{MAX_ATTEMPTS}): {e}");
                 if attempt < MAX_ATTEMPTS {
                     tokio::time::sleep(Duration::from_secs(attempt)).await;
