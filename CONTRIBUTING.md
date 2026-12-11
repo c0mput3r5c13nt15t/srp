@@ -92,6 +92,7 @@ cd testing && docker compose up --build     # the same topology with Docker
 
   Types: `feat`, `fix`, `refactor`, `test`, `docs`, `ci`, `build`, `chore`.
 - **Pull request:** title starts with `[PR]`, the description references the issue (`Closes #N`). Keep it focused on one issue.
+- **Documentation website:** `docs/` is published on GitHub Pages with [mdBook](https://rust-lang.github.io/mdBook/) (`docs/book.toml`). New pages must be added to `docs/SUMMARY.md`. Preview with `mdbook serve docs --open`; CI checks the links of every pull request that touches `docs/`.
 - **Documentation in the same PR:** update arc42 when the architecture changes (see the table "Keeping arc42 in sync" in [CLAUDE.md](CLAUDE.md)), and the [user guide](docs/user/) when behaviour or configuration changes. A new config option needs updates in `examples/`, `testing/`, the [configuration reference](docs/user/configuration.md) and arc42 chapter 7.
 
 ## Security issues

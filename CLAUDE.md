@@ -98,7 +98,7 @@ See [arc42 ch. 5](docs/arc42/05_building_block_view.md) for the building blocks 
 `srp_proxy::{lib (run_proxy, ProxyOptions), certificate_validation, forward_tcp, forward_udp}`.
 Each `main.rs` only loads the config and calls `shared::service::run`.
 
-Other folders: `docs/arc42/` (architecture), `docs/user/` (user guide: installation, deployment, configuration, keys, systemd, Docker), `deploy/` (systemd units, Docker Compose files for real deployments), `examples/` (local example configs and sample keys), `testing/` (Docker and network-namespace test setups).
+Other folders: `docs/arc42/` (architecture), `docs/user/` (user guide: installation, deployment, configuration, keys, systemd, Docker), `deploy/` (systemd units, Docker Compose files for real deployments), `examples/` (local example configs and sample keys), `testing/` (Docker and network-namespace test setups). `docs/` is published as a website with mdBook (`docs/book.toml`, `docs/SUMMARY.md`); add new pages to `SUMMARY.md`.
 
 ## Wire protocol
 
