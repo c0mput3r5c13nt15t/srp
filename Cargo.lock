@@ -1619,7 +1619,7 @@ dependencies = [
 name = "shared"
 version = "0.1.0"
 dependencies = [
- "anyhow",
+ "bytes",
  "clap",
  "fern",
  "humantime",
@@ -1713,7 +1713,6 @@ name = "srp_gateway"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bytes",
  "ed25519-dalek",
  "log",
  "port_check",
@@ -1733,7 +1732,6 @@ name = "srp_proxy"
 version = "0.1.0"
 dependencies = [
  "anyhow",
- "bytes",
  "ed25519-dalek",
  "log",
  "quinn",

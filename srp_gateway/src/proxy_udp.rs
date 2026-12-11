@@ -17,14 +17,13 @@
  */
 
 use anyhow::Result;
-use bytes::BytesMut;
 use log::{debug, error, info};
 use quinn::Connection;
 use std::{collections::HashMap, net::SocketAddr};
 use tokio::net::UdpSocket;
 use tokio_util::sync::CancellationToken;
 
-use shared::proxy_udp::{UDP_BUFFER_SIZE_BYTES, parse_quic_data};
+use shared::datagram::{self, UDP_BUFFER_SIZE_BYTES};
 
 pub async fn proxy_udp_stream(
     connection: Connection,
@@ -82,13 +81,9 @@ pub async fn proxy_udp_stream(
                         id
                     }
                 };
+                let msg = datagram::encode(id, &buf[..len]);
 
-                // Encode: [client_id | payload]
-                let mut msg = BytesMut::with_capacity(8 + len);
-                msg.extend_from_slice(&id.to_be_bytes());
-                msg.extend_from_slice(&buf[..len]);
-
-                if let Err(e) = connection.send_datagram(msg.freeze()) {
+                if let Err(e) = connection.send_datagram(msg) {
                     error!("[udp] send_datagram error: {e}");
                 }
             }
@@ -103,7 +98,7 @@ pub async fn proxy_udp_stream(
                     }
                 };
 
-                let Ok((id, payload)) = parse_quic_data(&data) else {
+                let Ok((id, payload)) = datagram::decode(&data) else {
                     error!("[udp proxy] QUIC parse error");
                     break;
                 };

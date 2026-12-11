@@ -17,11 +17,11 @@
  */
 
 pub mod config;
+pub mod datagram;
 pub mod errors;
 pub mod healthchecks;
 pub mod logging;
 pub mod protocol;
-pub mod proxy_udp;
 
 use clap::Parser;
 use log::LevelFilter;
