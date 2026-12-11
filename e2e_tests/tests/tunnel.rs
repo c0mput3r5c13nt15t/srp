@@ -1,0 +1,190 @@
+/*
+ *  SRP - Secure Reverse Proxy
+ *  Copyright (C) 2026  SRP Team
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU Affero General Public License as
+ *  published by the Free Software Foundation, either version 3 of the
+ *  License, or (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU Affero General Public License for more details.
+ *
+ *  You should have received a copy of the GNU Affero General Public License
+ *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+//! End-to-end behaviour of the tunnel: client -> gateway -> proxy -> application.
+//!
+//! Tests marked `#[ignore = "<ID>: ..."]` document known bugs from arc42
+//! chapter 11. Remove the `ignore` together with the fix.
+
+use e2e_tests::*;
+use shared::Protocol;
+use tokio::net::UdpSocket;
+
+#[tokio::test]
+async fn tcp_data_is_echoed_through_the_tunnel() {
+    let tunnel = Tunnel::start(Protocol::Tcp).await;
+
+    let answer = tcp_roundtrip(tunnel.exposed, b"hello through the tunnel").await;
+    assert_eq!(answer, b"hello through the tunnel");
+
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn tcp_large_transfer_arrives_intact() {
+    let tunnel = Tunnel::start(Protocol::Tcp).await;
+
+    let payload: Vec<u8> = (0..4 * 1024 * 1024).map(|i| (i % 251) as u8).collect();
+    let answer = tcp_roundtrip(tunnel.exposed, &payload).await;
+    assert!(answer == payload, "payload corrupted in transit");
+
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn tcp_concurrent_connections_are_kept_apart() {
+    let tunnel = Tunnel::start(Protocol::Tcp).await;
+
+    let clients = (0..20).map(|i| {
+        let addr = tunnel.exposed;
+        tokio::spawn(async move {
+            let payload = format!("client {i} says hi").repeat(100).into_bytes();
+            let answer = tcp_roundtrip(addr, &payload).await;
+            assert_eq!(answer, payload, "client {i} got someone else's data");
+        })
+    });
+    for client in clients {
+        client.await.expect("client task");
+    }
+
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+#[ignore = "BUG-3: gateway only finishes the QUIC send stream after both directions are done"]
+async fn tcp_half_close_reaches_the_application() {
+    let tunnel = Tunnel::start(Protocol::Tcp).await;
+
+    let answer = tcp_roundtrip_half_close(tunnel.exposed, b"request, then EOF").await;
+    assert_eq!(answer, b"request, then EOF");
+
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn udp_datagrams_are_echoed_through_the_tunnel() {
+    let tunnel = Tunnel::start(Protocol::Udp).await;
+
+    let answer = udp_roundtrip(tunnel.exposed, b"ping").await.unwrap();
+    assert_eq!(answer, b"ping");
+
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn udp_clients_are_kept_apart() {
+    let tunnel = Tunnel::start(Protocol::Udp).await;
+
+    let alice = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let bob = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    for round in 0..5 {
+        let a = format!("alice {round}");
+        let b = format!("bob {round}");
+        assert_eq!(
+            udp_roundtrip_from(&alice, tunnel.exposed, a.as_bytes())
+                .await
+                .unwrap(),
+            a.as_bytes()
+        );
+        assert_eq!(
+            udp_roundtrip_from(&bob, tunnel.exposed, b.as_bytes())
+                .await
+                .unwrap(),
+            b.as_bytes()
+        );
+    }
+
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn proxy_with_wrong_key_is_rejected() {
+    let gateway = start_gateway();
+    let app = spawn_tcp_echo().await;
+
+    // Claims to be tcp_proxy but signs with udp_proxy's key.
+    let mut spec = ProxySpec::new(SampleKey::Udp, Protocol::Tcp, app);
+    spec.name = SampleKey::Tcp.proxy_name().to_owned();
+
+    let result = run_proxy_to_completion(gateway.addr, &spec).await;
+    assert!(result.is_err(), "proxy with wrong key was accepted");
+
+    gateway.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn proxy_with_unknown_name_is_rejected() {
+    let gateway = start_gateway();
+    let app = spawn_tcp_echo().await;
+
+    let mut spec = ProxySpec::new(SampleKey::Tcp, Protocol::Tcp, app);
+    spec.name = "nobody".to_owned();
+
+    let result = run_proxy_to_completion(gateway.addr, &spec).await;
+    assert!(result.is_err(), "proxy with unknown name was accepted");
+
+    gateway.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn config_request_for_a_taken_tcp_port_is_rejected() {
+    let gateway = start_gateway();
+    let app = spawn_tcp_echo().await;
+
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut spec = ProxySpec::new(SampleKey::Tcp, Protocol::Tcp, app);
+    spec.expose_port = taken.local_addr().unwrap().port();
+
+    let result = run_proxy_to_completion(gateway.addr, &spec).await;
+    assert!(
+        result.is_err(),
+        "config request for a taken port was accepted"
+    );
+
+    gateway.shutdown.cancel();
+}
+
+#[tokio::test]
+#[ignore = "BUG-13: gateway drops the connection before the proxy has read the rejection"]
+async fn config_rejection_reason_reaches_the_proxy() {
+    let gateway = start_gateway();
+    let app = spawn_tcp_echo().await;
+
+    let taken = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let mut spec = ProxySpec::new(SampleKey::Tcp, Protocol::Tcp, app);
+    spec.expose_port = taken.local_addr().unwrap().port();
+
+    let error = run_proxy_to_completion(gateway.addr, &spec)
+        .await
+        .expect_err("config request for a taken port was accepted");
+    assert!(
+        format!("{error:#}").contains("port already taken"),
+        "unexpected error: {error:#}"
+    );
+
+    gateway.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn shutdown_stops_gateway_and_proxy_cleanly() {
+    let tunnel = Tunnel::start(Protocol::Tcp).await;
+    // Leave a connection open while shutting down.
+    let _open = connect_with_retry(tunnel.exposed).await;
+
+    tunnel.stop().await;
+}

@@ -1,5 +1,5 @@
 [workspace]
-members = ["srp_gateway", "srp_proxy", "shared"]
+members = ["srp_gateway", "srp_proxy", "shared", "e2e_tests"]
 resolver = "3"
 
 [workspace.package]
@@ -11,6 +11,8 @@ repository = "https://github.com/c0mput3r5c13nt15t/srp"
 
 [workspace.dependencies]
 shared = { path = "shared" }
+srp_gateway = { path = "srp_gateway" }
+srp_proxy = { path = "srp_proxy" }
 
 anyhow = "1.0.102"
 bytes = "1.11.1"
