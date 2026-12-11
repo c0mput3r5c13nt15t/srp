@@ -19,7 +19,6 @@ bytes = "1.11.1"
 clap = { version = "4.6.0", features = ["derive"] }
 ed25519-dalek = { version = "3.0.0", features = ["pem"] }
 fern = "0.7.1"
-humantime = "2.4.0"
 log = { version = "0.4.29", features = ["serde"] }
 quinn = "0.11"
 rand = "0.10.3"
@@ -29,6 +28,7 @@ rustls = "0.23"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1.0.149"
 thiserror = "2.0.21"
+time = { version = "0.3.47", features = ["formatting"] }
 tokio = { version = "1.52.1", features = ["full"] }
 tokio-util = "0.7.18"
 toml = "1.1.8"

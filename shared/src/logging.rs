@@ -18,8 +18,8 @@
 
 use log::{LevelFilter, info};
 use std::path::Path;
-use std::time::SystemTime;
 use thiserror::Error;
+use time::{OffsetDateTime, format_description::well_known::Rfc3339};
 
 use crate::{cli::Args, config::Logging};
 
@@ -39,6 +39,15 @@ pub fn init_from(args: &Args, file: Option<&Logging>) -> Result<(), fern::InitEr
         Some(file) => init(stdout_level, Some(&file.log_file), file.log_level),
         None => init(stdout_level, None, None),
     }
+}
+
+/// RFC 3339 in UTC with whole seconds, e.g. `2026-12-11T02:10:28Z`.
+fn timestamp(now: OffsetDateTime) -> String {
+    now.to_offset(time::UtcOffset::UTC)
+        .replace_nanosecond(0)
+        .ok()
+        .and_then(|t| t.format(&Rfc3339).ok())
+        .unwrap_or_else(|| "????-??-??T??:??:??Z".to_owned())
 }
 
 pub fn stdout_log_level_filter_from_arguments(
@@ -70,7 +79,7 @@ pub fn init(
         .format(|out, message, record| {
             out.finish(format_args!(
                 "{} {} {} ({})",
-                humantime::format_rfc3339_seconds(SystemTime::now()),
+                timestamp(OffsetDateTime::now_utc()),
                 record.level(),
                 message,
                 record.target(),
@@ -113,6 +122,16 @@ pub fn init(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn timestamp_is_rfc3339_utc_seconds() {
+        let t = time::Date::from_calendar_date(2026, time::Month::December, 11)
+            .unwrap()
+            .with_hms_nano(2, 10, 28, 123_456_789)
+            .unwrap()
+            .assume_offset(time::UtcOffset::from_hms(1, 0, 0).unwrap());
+        assert_eq!(timestamp(t), "2026-12-11T01:10:28Z");
+    }
 
     #[test]
     fn log_level_from_flags() {
