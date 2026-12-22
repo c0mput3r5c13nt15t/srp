@@ -1611,6 +1611,7 @@ dependencies = [
  "clap",
  "fern",
  "log",
+ "quinn",
  "reqwest",
  "serde",
  "serde_json",

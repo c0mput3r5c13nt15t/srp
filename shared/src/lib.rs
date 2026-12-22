@@ -25,5 +25,6 @@ pub mod healthchecks;
 pub mod logging;
 pub mod protocol;
 pub mod service;
+pub mod tcp_relay;
 
 pub use cli::Args;

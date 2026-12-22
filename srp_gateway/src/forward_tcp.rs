@@ -22,12 +22,18 @@
 use anyhow::Result;
 use log::{debug, error, info};
 use quinn::Connection;
+use shared::tcp_relay;
+use std::time::Duration;
 use tokio::{
-    io::AsyncWriteExt,
     net::{TcpListener, TcpStream},
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
+
+/// Pause after a failed `accept`. The usual cause is that the process has no
+/// file descriptors left. The waiting client stays in the queue, so an
+/// immediate retry would fail again and spin (BUG-19).
+const ACCEPT_RETRY_DELAY: Duration = Duration::from_secs(1);
 
 pub async fn forward_tcp(
     connection: Connection,
@@ -53,7 +59,12 @@ pub async fn forward_tcp(
                 let (client, peer) = match accept {
                     Ok(v) => v,
                     Err(e) => {
-                        error!("[tcp] accept error: {e}");
+                        error!("[tcp] accept error, retrying in {ACCEPT_RETRY_DELAY:?}: {e}");
+                        tokio::select! {
+                            _ = shutdown.cancelled() => {}
+                            _ = connection.closed() => {}
+                            _ = tokio::time::sleep(ACCEPT_RETRY_DELAY) => {}
+                        }
                         continue;
                     }
                 };
@@ -86,24 +97,9 @@ pub async fn forward_tcp(
 }
 
 /// Forward one client connection over its own QUIC stream.
-///
-/// Each direction is closed as soon as it ends, so a half-close by either
-/// side (e.g. a request followed by `shutdown(SHUT_WR)`) reaches the other
-/// side (BUG-3).
 async fn tunnel_client(connection: Connection, client: TcpStream) -> Result<()> {
-    let (mut send, mut recv) = connection.open_bi().await?;
-    let (mut client_r, mut client_w) = client.into_split();
-
-    let client_to_tunnel = async {
-        tokio::io::copy(&mut client_r, &mut send).await?;
-        send.finish()?;
-        Ok::<_, anyhow::Error>(())
-    };
-    let tunnel_to_client = async {
-        tokio::io::copy(&mut recv, &mut client_w).await?;
-        client_w.shutdown().await?;
-        Ok::<_, anyhow::Error>(())
-    };
-    tokio::try_join!(client_to_tunnel, tunnel_to_client)?;
+    let (mut send, recv) = connection.open_bi().await?;
+    tcp_relay::announce(&mut send).await?;
+    tcp_relay::relay(client, send, recv).await?;
     Ok(())
 }

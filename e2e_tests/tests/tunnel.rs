@@ -23,8 +23,13 @@
 
 use e2e_tests::*;
 use shared::protocol::Protocol;
-use std::net::SocketAddr;
-use tokio::net::UdpSocket;
+use std::{io::ErrorKind, net::SocketAddr, time::Duration};
+use tokio::{
+    io::{AsyncReadExt, AsyncWriteExt},
+    net::{TcpListener, TcpStream, UdpSocket},
+    sync::mpsc,
+    time::timeout,
+};
 use tokio_util::sync::CancellationToken;
 
 #[tokio::test]
@@ -74,6 +79,122 @@ async fn tcp_half_close_reaches_the_application() {
     let answer = tcp_roundtrip_half_close(tunnel.exposed, b"request, then EOF").await;
     assert_eq!(answer, b"request, then EOF");
 
+    tunnel.stop().await;
+}
+
+/// How long the tests below wait for data or the end of a connection.
+const READ_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// Read until the connection ends: the data, and the error if it was not a
+/// normal end.
+async fn read_to_end(stream: &mut TcpStream) -> (Vec<u8>, Option<ErrorKind>) {
+    let mut data = Vec::new();
+    let end = timeout(READ_TIMEOUT, stream.read_to_end(&mut data))
+        .await
+        .expect("connection did not end in time");
+    (data, end.err().map(|e| e.kind()))
+}
+
+#[tokio::test]
+async fn tcp_application_may_speak_first() {
+    // BUG-18: SMTP, FTP and MySQL servers greet the client.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let app = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let _ = stream.write_all(b"220 ready").await;
+        }
+    });
+    let tunnel = Tunnel::start_for(Protocol::Tcp, app).await;
+
+    let mut client = connect_with_retry(tunnel.exposed).await;
+    let (greeting, error) = read_to_end(&mut client).await;
+    assert_eq!(greeting, b"220 ready");
+    assert_eq!(error, None);
+
+    drop(client);
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn tcp_reset_by_the_application_reaches_the_client() {
+    // BUG-20: a truncated answer must not look complete.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let app = listener.local_addr().unwrap();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            tokio::spawn(async move {
+                let _ = stream.write_all(b"partial ans").await;
+                // Reset only once the client confirms that it has the data.
+                let _ = stream.read_u8().await;
+                stream.set_zero_linger().unwrap();
+            });
+        }
+    });
+    let tunnel = Tunnel::start_for(Protocol::Tcp, app).await;
+
+    let mut client = connect_with_retry(tunnel.exposed).await;
+    let mut partial = [0; 11];
+    timeout(READ_TIMEOUT, client.read_exact(&mut partial))
+        .await
+        .expect("no answer in time")
+        .unwrap();
+    client.write_all(b"x").await.unwrap();
+    let (_, error) = read_to_end(&mut client).await;
+    assert_eq!(error, Some(ErrorKind::ConnectionReset));
+
+    drop(client);
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn tcp_reset_by_the_client_reaches_the_application() {
+    // BUG-20, other direction: e.g. an aborted upload.
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let app = listener.local_addr().unwrap();
+    let (ends_tx, mut ends) = mpsc::unbounded_channel();
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let ends = ends_tx.clone();
+            tokio::spawn(async move {
+                let mut first = [0; 6];
+                // The readiness check of the tunnel sends nothing.
+                if stream.read_exact(&mut first).await.is_ok() {
+                    let _ = stream.write_all(b"got it").await;
+                    let _ = ends.send(read_to_end(&mut stream).await);
+                }
+            });
+        }
+    });
+    let tunnel = Tunnel::start_for(Protocol::Tcp, app).await;
+
+    let mut client = connect_with_retry(tunnel.exposed).await;
+    client.write_all(b"upload").await.unwrap();
+    client.read_exact(&mut [0; 6]).await.unwrap();
+    client.set_zero_linger().unwrap();
+    drop(client);
+
+    let (_, error) = timeout(READ_TIMEOUT, ends.recv())
+        .await
+        .expect("the application did not notice the reset")
+        .unwrap();
+    assert_eq!(error, Some(ErrorKind::ConnectionReset));
+
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn tcp_client_is_reset_when_the_application_is_down() {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let app = listener.local_addr().unwrap();
+    drop(listener);
+    let tunnel = Tunnel::start_for(Protocol::Tcp, app).await;
+
+    let mut client = connect_with_retry(tunnel.exposed).await;
+    let (_, error) = read_to_end(&mut client).await;
+    assert_eq!(error, Some(ErrorKind::ConnectionReset));
+
+    drop(client);
     tunnel.stop().await;
 }
 

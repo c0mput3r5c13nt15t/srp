@@ -16,6 +16,7 @@ The gateway never looks into application traffic. TCP bytes and UDP payloads are
 
 - Libraries return typed errors (`thiserror` enums per module: `ProtocolError`, `ConfigError`, `GatewayError`, `AuthError`, `KeyError`, `ProxyError`). The binaries report them with the full chain of causes and exit with a non-zero status.
 - Configuration errors (missing file, invalid TOML, unreadable or invalid keys) are detected **at startup**, not on the first connection.
+- An aborted TCP connection is passed on as a reset, never as a normal end of data (`shared::tcp_relay`).
 - Errors of a single client connection or datagram never end a tunnel; errors of a single proxy session never stop the gateway.
 
 ## 8.4 Lifecycle and shutdown
