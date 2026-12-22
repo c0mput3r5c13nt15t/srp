@@ -1,7 +1,7 @@
 name: Rust
 permissions:
   contents: read # Globally allow reading the repository contents
-  
+
 on: [push, pull_request]
 
 env:
@@ -18,6 +18,36 @@ jobs:
         run: cargo fmt --all --check
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked -- -D warnings
+      - name: Documentation (broken links, invalid doc comments)
+        run: cargo doc --workspace --no-deps --locked
+        env:
+          RUSTDOCFLAGS: -D warnings
+      - name: Shell scripts
+        run: shellcheck testing/*.sh .github/scripts/*.sh
+
+  dependencies:
+    name: Dependencies (advisories, licenses, unused)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-deny,cargo-machete
+      - name: Security advisories, licenses, sources and duplicates (deny.toml)
+        run: cargo deny --locked check
+      - name: Unused dependencies
+        run: cargo machete
+
+  msrv:
+    name: Minimum supported Rust version
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      # Keep in sync with rust-version in Cargo.toml and the Dockerfiles.
+      - uses: dtolnay/rust-toolchain@1.88
+      - uses: Swatinem/rust-cache@v2
+      - name: Check with the oldest supported compiler
+        run: cargo check --workspace --all-targets --locked
 
   test:
     name: Testing
@@ -44,7 +74,7 @@ jobs:
 
   build-debug:
     name: Build Debug Version
-    needs: [lint, test, e2e-netns]
+    needs: [lint, dependencies, msrv, test, e2e-netns]
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4

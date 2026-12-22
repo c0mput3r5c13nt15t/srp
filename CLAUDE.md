@@ -68,6 +68,8 @@ cargo build                                              # debug build of all cr
 cargo test --workspace                                   # unit + in-process e2e tests
 cargo clippy --workspace --all-targets -- -D warnings    # lint (CI fails on warnings)
 cargo fmt --all                                          # format (CI runs --check)
+RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps  # doc comments (CI)
+cargo deny check && cargo machete                        # advisories, licenses, unused deps (CI; install both with cargo install --locked)
 
 cargo run -p srp_gateway -- -c examples/tcp/gateway.toml -v
 cargo run -p srp_proxy   -- -c examples/tcp/proxy.toml -v
@@ -77,7 +79,7 @@ If `cargo` is not found, it is in `~/.cargo/bin`.
 
 CLI flags (both binaries): `-c/--config <file>` (required), `-q` quiet, `-v` verbose (info), `-d` debug. These three are mutually exclusive.
 
-Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D warnings` and `cargo test --workspace` must pass. For changes to networking or the protocol, also run the real binaries with the `examples/` configs (see [docs/benchmark.md](docs/benchmark.md) for `iperf3`).
+Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D warnings` and `cargo test --workspace` must pass; when you change dependencies, also `cargo deny check` and `cargo machete`. CI additionally checks rustdoc, shell scripts (`shellcheck`), the MSRV build and the PR naming (`.github/scripts/check-pr-formalities.sh`). For changes to networking or the protocol, also run the real binaries with the `examples/` configs (see [docs/benchmark.md](docs/benchmark.md) for `iperf3`).
 
 ## Tests
 

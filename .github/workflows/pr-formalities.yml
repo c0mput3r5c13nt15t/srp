@@ -1,0 +1,29 @@
+name: Pull request formalities
+
+# Checks the naming conventions from CONTRIBUTING.md (#3):
+# branch name, pull request title and commit subjects.
+
+permissions:
+  contents: read
+
+on:
+  pull_request:
+    types: [opened, edited, reopened, synchronize]
+
+jobs:
+  formalities:
+    name: Branch, title and commit names
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Check
+        # Values controlled by the pull request author are passed through
+        # the environment, never interpolated into the script.
+        env:
+          BRANCH: ${{ github.head_ref }}
+          TITLE: ${{ github.event.pull_request.title }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: .github/scripts/check-pr-formalities.sh

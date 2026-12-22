@@ -40,7 +40,14 @@ cargo fmt --all --check
 cargo clippy --workspace --all-targets --locked -- -D warnings
 cargo test --workspace --locked
 RUSTDOCFLAGS="-D warnings" cargo doc --workspace --no-deps --locked
+shellcheck testing/*.sh .github/scripts/*.sh
+
+# when you add or update dependencies (cargo install --locked cargo-deny cargo-machete)
+cargo deny check        # security advisories, licenses, sources (deny.toml)
+cargo machete           # unused dependencies
 ```
+
+CI also builds with the minimum supported Rust version (`rust-version` in `Cargo.toml`) and checks the names of the branch, the pull request title and the commit subjects (`.github/scripts/check-pr-formalities.sh`).
 
 For changes to networking or the protocol, also run the real binaries:
 
