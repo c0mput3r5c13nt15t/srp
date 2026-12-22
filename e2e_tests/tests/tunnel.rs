@@ -465,3 +465,26 @@ async fn tcp_more_than_100_simultaneous_connections() {
     drop(open);
     tunnel.stop().await;
 }
+
+#[tokio::test]
+async fn proxy_refuses_a_gateway_with_another_key() {
+    // SEC-2: whoever answers at the gateway's address must hold its key.
+    let gateway = start_gateway();
+    let app = spawn_tcp_echo().await;
+    let mut spec = ProxySpec::new(SampleKey::Tcp, Protocol::Tcp, app);
+    spec.gateway_key = SampleKey::Udp.signing_key().verifying_key();
+
+    let error = run_proxy_to_completion(gateway.addr, &spec)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("does not match gateway_pubkey"),
+        "unexpected error: {error:#}"
+    );
+    // The proxy gave up before asking for the port.
+    assert!(
+        TcpStream::connect(("127.0.0.1", spec.expose_port))
+            .await
+            .is_err()
+    );
+}

@@ -27,10 +27,16 @@ use std::{
     time::Duration,
 };
 
-use ed25519_dalek::{Signature, Signer, SigningKey, pkcs8::DecodePrivateKey};
+use ed25519_dalek::{
+    Signature, Signer, SigningKey, VerifyingKey,
+    pkcs8::{DecodePrivateKey, DecodePublicKey, spki},
+};
 use log::{debug, info};
 use quinn::crypto::rustls::QuicClientConfig;
-use quinn::{ClientConfig, Connection, Endpoint, TransportConfig, VarInt};
+use quinn::{
+    ClientConfig, Connection, ConnectionError, Endpoint, TransportConfig, TransportErrorCode,
+    VarInt,
+};
 use shared::{
     config::ProxySettings,
     protocol::{self, GatewayResponse, Protocol, ProtocolError, ProxyConfigRequest},
@@ -38,17 +44,17 @@ use shared::{
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
 
-mod certificate_validation;
 mod forward_tcp;
 mod forward_udp;
+mod gateway_verification;
 
-use certificate_validation::SkipServerVerification;
 use forward_tcp::forward_tcp;
 use forward_udp::forward_udp;
+use gateway_verification::GatewayVerifier;
 
 #[derive(Debug, Error)]
 pub enum ProxyError {
-    #[error("cannot read private key file {path:?}")]
+    #[error("cannot read key file {path:?}")]
     ReadKey {
         path: PathBuf,
         source: std::io::Error,
@@ -59,6 +65,12 @@ pub enum ProxyError {
         path: PathBuf,
         source: ed25519_dalek::pkcs8::Error,
     },
+
+    #[error("invalid gateway public key in {path:?} (expected Ed25519, SubjectPublicKeyInfo PEM)")]
+    InvalidGatewayKey { path: PathBuf, source: spki::Error },
+
+    #[error("cannot encode the gateway's public key")]
+    EncodeGatewayKey(#[source] spki::Error),
 
     #[error("cannot bind local QUIC endpoint")]
     Bind(#[source] std::io::Error),
@@ -71,6 +83,9 @@ pub enum ProxyError {
 
     #[error("connection to gateway lost")]
     Connection(#[from] quinn::ConnectionError),
+
+    #[error("the gateway's key does not match gateway_pubkey: wrong key, or not the real gateway")]
+    WrongGatewayKey,
 
     #[error("authentication to gateway failed")]
     Auth(#[source] ProtocolError),
@@ -87,17 +102,20 @@ pub struct ProxyOptions {
     pub name: String,
     pub signing_key: SigningKey,
     pub gateway: SocketAddr,
+    /// The only gateway the proxy trusts.
+    pub gateway_key: VerifyingKey,
     pub app: SocketAddr,
     pub request: ProxyConfigRequest,
 }
 
 impl ProxyOptions {
-    /// Build the options from the `[proxy]` config section. Reads the private key.
+    /// Build the options from the `[proxy]` config section. Reads the key files.
     pub fn from_settings(settings: &ProxySettings) -> Result<Self, ProxyError> {
         Ok(Self {
             name: settings.name.clone(),
             signing_key: load_signing_key(&settings.private_key)?,
             gateway: settings.gateway_socket(),
+            gateway_key: load_gateway_key(&settings.gateway_pubkey)?,
             app: settings.app_socket(),
             request: settings.config_request(),
         })
@@ -116,6 +134,18 @@ pub fn load_signing_key(path: &Path) -> Result<SigningKey, ProxyError> {
     })
 }
 
+/// Read the gateway's Ed25519 public key (SubjectPublicKeyInfo PEM).
+pub fn load_gateway_key(path: &Path) -> Result<VerifyingKey, ProxyError> {
+    let pem = std::fs::read_to_string(path).map_err(|source| ProxyError::ReadKey {
+        path: path.to_owned(),
+        source,
+    })?;
+    VerifyingKey::from_public_key_pem(&pem).map_err(|source| ProxyError::InvalidGatewayKey {
+        path: path.to_owned(),
+        source,
+    })
+}
+
 /// Connect to the gateway, authenticate, request the exposure and forward
 /// traffic until the tunnel closes or `shutdown` is cancelled.
 pub async fn run_proxy(
@@ -123,7 +153,7 @@ pub async fn run_proxy(
     shutdown: CancellationToken,
 ) -> Result<(), ProxyError> {
     let setup = async {
-        let (endpoint, connection) = connect(options.gateway).await?;
+        let (endpoint, connection) = connect(options.gateway, &options.gateway_key).await?;
 
         authenticate_to_gateway(&connection, &options.signing_key, &options.name).await?;
         info!("successfully authenticated to gateway");
@@ -176,10 +206,17 @@ const MAX_CONCURRENT_STREAMS: u32 = 4096;
 const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
 const DATAGRAM_BUFFER_BYTES: usize = 1_048_576;
 
-/// Open the QUIC connection to the gateway, without any handshake.
+/// TLS alert `certificate_unknown` (RFC 8446 §6).
+const CERTIFICATE_UNKNOWN: u8 = 46;
+
+/// Open the QUIC connection to the gateway, without any handshake. Fails if
+/// the gateway does not hold the private key to `gateway_key`.
 ///
 /// Returns the endpoint too: it must stay alive as long as the connection.
-pub async fn connect(gateway: SocketAddr) -> Result<(Endpoint, Connection), ProxyError> {
+pub async fn connect(
+    gateway: SocketAddr,
+    gateway_key: &VerifyingKey,
+) -> Result<(Endpoint, Connection), ProxyError> {
     let mut endpoint = Endpoint::client(local_bind_addr(gateway)).map_err(ProxyError::Bind)?;
 
     // Installing fails if a provider is already installed (e.g. when several
@@ -193,18 +230,31 @@ pub async fn connect(gateway: SocketAddr) -> Result<(Endpoint, Connection), Prox
     transport.datagram_receive_buffer_size(Some(DATAGRAM_BUFFER_BYTES));
     transport.datagram_send_buffer_size(DATAGRAM_BUFFER_BYTES);
 
-    // TODO(SEC-2): the gateway's certificate is not verified.
+    // "Dangerous" because it replaces the usual check against certificate
+    // authorities. The verifier is stricter: it accepts a single key.
+    let verifier = GatewayVerifier::new(gateway_key).map_err(ProxyError::EncodeGatewayKey)?;
     let mut client_config = ClientConfig::new(Arc::new(QuicClientConfig::try_from(
         rustls::ClientConfig::builder()
             .dangerous()
-            .with_custom_certificate_verifier(SkipServerVerification::new())
+            .with_custom_certificate_verifier(verifier)
             .with_no_client_auth(),
     )?));
     client_config.transport_config(Arc::new(transport));
     endpoint.set_default_client_config(client_config);
 
     info!("connecting to {gateway}");
-    let connection = endpoint.connect(gateway, "localhost")?.await?;
+    let connection = endpoint
+        .connect(gateway, "localhost")?
+        .await
+        .map_err(|e| match e {
+            // `CertificateError::Other`, which only our verifier returns.
+            ConnectionError::TransportError(e)
+                if e.code == TransportErrorCode::crypto(CERTIFICATE_UNKNOWN) =>
+            {
+                ProxyError::WrongGatewayKey
+            }
+            e => e.into(),
+        })?;
     info!("connected to {}", connection.remote_address());
     Ok((endpoint, connection))
 }

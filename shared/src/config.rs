@@ -74,6 +74,8 @@ pub struct GatewayConfig {
 pub struct GatewaySettings {
     pub bind_addr: Ipv4Addr,
     pub bind_port: u16,
+    /// Path of the gateway's private key (PEM, PKCS#8).
+    pub private_key: PathBuf,
     /// Proxy name → path of the proxy's public key (PEM).
     pub pubkeys: HashMap<String, PathBuf>,
 }
@@ -99,6 +101,8 @@ pub struct ProxySettings {
     pub name: String,
     pub gateway_addr: Ipv4Addr,
     pub gateway_port: u16,
+    /// Path of the gateway's public key (PEM). No other gateway is trusted.
+    pub gateway_pubkey: PathBuf,
     // TODO(TD-6): Docker containers are often addressed by name, not by IP.
     pub app_addr: Ipv4Addr,
     pub app_port: u16,
@@ -232,7 +236,7 @@ mod tests {
     fn non_string_pubkey_is_a_parse_error() {
         // Used to panic in the gateway at authentication time.
         let err = toml::from_str::<GatewayConfig>(
-            "[gateway]\nbind_addr = \"127.0.0.1\"\nbind_port = 7000\n[gateway.pubkeys]\nx = 1\n",
+            "[gateway]\nbind_addr = \"127.0.0.1\"\nbind_port = 7000\nprivate_key = \"k\"\n[gateway.pubkeys]\nx = 1\n",
         )
         .unwrap_err();
         assert!(err.message().contains("invalid type"), "{err}");

@@ -27,7 +27,7 @@ Ready-to-use Compose files are in [`deploy/docker/`](https://github.com/c0mput3r
 
 [`deploy/docker/gateway/`](https://github.com/c0mput3r5c13nt15t/srp/tree/main/deploy/docker/gateway) contains `compose.yml` and `gateway.toml`.
 
-1. Put the public key of each proxy in `deploy/docker/gateway/keys/` and list it in `gateway.toml`.
+1. Put the public key of each proxy in `deploy/docker/gateway/keys/` and list it in `gateway.toml`. Put the gateway's own private key there as `gateway.pem`, readable for the container user (`sudo chown 10001 keys/gateway.pem`).
 2. In `compose.yml`, publish the tunnel port (`7000/udp`) and **every port that your proxies expose**, with the right protocol. The gateway opens the exposed ports inside its container, so Docker must forward them.
 3. Start it:
 
@@ -58,6 +58,8 @@ Exposing ports below 1024 works although the container does not run as root: Doc
    sudo chown 10001 keys/web.pem
    sudo chmod 0400  keys/web.pem
    ```
+
+   Put the gateway's public key next to it as `gateway.pub.pem`.
 
 2. In `proxy.toml`, set `gateway_addr` to the public IPv4 address of the gateway.
 3. Replace the `app` service with your own application. The proxy needs the application's **IPv4 address** (host names are not supported yet), so `compose.yml` gives it a fixed address in its own network.

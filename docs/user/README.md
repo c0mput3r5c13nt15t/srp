@@ -51,7 +51,6 @@ The example configs also contain a `[healthchecks]` section with a placeholder U
 
 Know these before you rely on SRP (details in [arc42 chapter 11](../arc42/11_technical_risks.md)):
 
-- **The proxy does not verify the gateway's identity** (SEC-2). An attacker who can intercept the traffic between proxy and gateway could pose as the gateway. The proxy would then forward that attacker's connections to your application. The attacker cannot reuse the proxy's login at the real gateway. Protect your application as if it were directly on the internet, and use TLS in the application for sensitive data.
 - **Every authenticated proxy may expose any port** on the gateway (SEC-5). Only give keys to proxies you trust.
 - **UDP datagrams larger than roughly 1200 bytes are dropped** (BUG-7). The exact limit depends on the path MTU between gateway and proxy. Most games, DNS and VoIP stay below it.
 - **The proxy does not reconnect by itself** (BUG-8). It exits when the tunnel is lost; let systemd or Docker restart it (both guides configure that).

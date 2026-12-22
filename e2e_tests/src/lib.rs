@@ -34,7 +34,7 @@ use std::{
 };
 
 use anyhow::{Context, Result};
-use ed25519_dalek::{SigningKey, pkcs8::DecodePrivateKey};
+use ed25519_dalek::{SigningKey, VerifyingKey, pkcs8::DecodePrivateKey};
 use shared::protocol::{Protocol, ProxyConfigRequest};
 use srp_gateway::Gateway;
 use srp_proxy::{ProxyOptions, run_proxy};
@@ -88,6 +88,12 @@ fn keys_dir() -> PathBuf {
     PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../examples/keys")
 }
 
+/// The public key the test gateway identifies itself with.
+pub fn gateway_key() -> VerifyingKey {
+    srp_proxy::load_gateway_key(&keys_dir().join("sample_pubkey_gateway.pem"))
+        .expect("load sample gateway key")
+}
+
 /// A port on 127.0.0.1 that was free a moment ago.
 ///
 /// Racy by nature, but good enough for tests: the OS does not hand out the
@@ -121,9 +127,13 @@ pub fn start_gateway_with(handshake_timeout: Duration) -> TestGateway {
         .map(|key| (key.proxy_name().to_owned(), key.public_key_path()))
         .into();
 
-    let gateway = Gateway::bind(SocketAddr::from((LOCALHOST, 0)), pubkeys)
-        .expect("bind gateway")
-        .with_handshake_timeout(handshake_timeout);
+    let gateway = Gateway::bind(
+        SocketAddr::from((LOCALHOST, 0)),
+        &keys_dir().join("sample_privkey_gateway.pem"),
+        pubkeys,
+    )
+    .expect("bind gateway")
+    .with_handshake_timeout(handshake_timeout);
     let addr = gateway.local_addr().expect("gateway address");
     let shutdown = CancellationToken::new();
     let run = gateway.run(shutdown.clone());
@@ -144,6 +154,8 @@ pub struct ProxySpec {
     pub protocol: Protocol,
     pub app: SocketAddr,
     pub expose_port: u16,
+    /// The gateway key the proxy trusts. Defaults to the test gateway's.
+    pub gateway_key: VerifyingKey,
 }
 
 impl ProxySpec {
@@ -154,6 +166,7 @@ impl ProxySpec {
             protocol,
             app,
             expose_port: free_port(protocol),
+            gateway_key: gateway_key(),
         }
     }
 }
@@ -167,6 +180,7 @@ pub fn spawn_proxy(
         name: spec.name.clone(),
         signing_key: spec.key.signing_key(),
         gateway,
+        gateway_key: spec.gateway_key,
         app: spec.app,
         request: ProxyConfigRequest {
             expose_addr: LOCALHOST,
@@ -374,7 +388,7 @@ pub async fn udp_roundtrip_from(
 
 /// A QUIC connection to the gateway that never starts the handshake.
 pub async fn silent_connection(gateway: SocketAddr) -> (quinn::Endpoint, quinn::Connection) {
-    srp_proxy::connect(gateway)
+    srp_proxy::connect(gateway, &gateway_key())
         .await
         .expect("connect to gateway")
 }

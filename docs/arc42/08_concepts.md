@@ -6,7 +6,7 @@
 - The proxy signs `context ‖ nonce ‖ channel binding`. The channel binding is derived from the TLS session of the QUIC connection (TLS exporter), so a signature cannot be relayed into another session (chapter 9, decision 7).
 - **No information leaks:** a proxy that fails to authenticate only learns *that* it failed. Unknown names and wrong signatures get the same answer and take the same time (a random placeholder key is verified for unknown names). Signatures are checked with `verify_strict`, which rejects weak keys.
 - **Limits against abuse:** the handshake must finish within 10 s. UDP client state is limited to 4,096 clients per tunnel with a 120 s idle timeout. Control messages are limited to 64 KiB.
-- **Known gap:** the proxy does not verify the gateway's certificate yet (chapter 11, SEC-2).
+- **Gateway authentication:** the gateway has its own Ed25519 key pair (`private_key`). The proxy knows the public key (`gateway_pubkey`) and refuses every other gateway during the TLS handshake, before it sends its name (chapter 9, decision 10).
 
 ## 8.2 Transparency
 

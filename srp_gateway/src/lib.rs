@@ -22,7 +22,7 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, SocketAddr},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::Duration,
 };
@@ -58,6 +58,18 @@ pub type PublicKeys = HashMap<String, PathBuf>;
 /// Errors that stop the gateway as a whole.
 #[derive(Debug, Error)]
 pub enum GatewayError {
+    #[error("cannot read private key file {path:?}")]
+    ReadPrivateKey {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+
+    #[error("invalid private key in {path:?} (expected Ed25519, PKCS#8 PEM)")]
+    InvalidPrivateKey {
+        path: PathBuf,
+        source: ed25519_dalek::pkcs8::Error,
+    },
+
     #[error("failed to generate self-signed certificate")]
     Certificate(#[from] rcgen::Error),
 
@@ -106,11 +118,15 @@ pub struct Gateway {
 pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 
 impl Gateway {
-    /// Load the proxies' public keys and bind the QUIC endpoint the proxies
-    /// connect to.
-    pub fn bind(bind_addr: SocketAddr, pubkeys: PublicKeys) -> Result<Self, GatewayError> {
+    /// Load the gateway's private key and the proxies' public keys, and bind
+    /// the QUIC endpoint the proxies connect to.
+    pub fn bind(
+        bind_addr: SocketAddr,
+        private_key: &Path,
+        pubkeys: PublicKeys,
+    ) -> Result<Self, GatewayError> {
         let keys = KeyStore::load(&pubkeys)?;
-        let (endpoint, _cert) = make_gateway_endpoint(bind_addr)?;
+        let endpoint = make_gateway_endpoint(bind_addr, private_key)?;
         Ok(Self {
             endpoint,
             keys: Arc::new(keys),

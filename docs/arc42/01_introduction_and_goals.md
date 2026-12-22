@@ -51,7 +51,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 |---|---|---|
 | Proxy TCP connections (incl. HTTP/HTTPS, end-to-end TLS) | Must | ✅ |
 | Proxy UDP connections | Must | ✅ (datagrams up to the QUIC datagram size, about 1,200 bytes, see BUG-7) |
-| Secure authentication of proxies to the gateway | Must | ✅ Ed25519 challenge-response bound to the TLS session. The proxy does not yet verify the gateway (SEC-2) |
+| Secure authentication of proxies to the gateway | Must | ✅ Ed25519 challenge-response bound to the TLS session. The proxy also verifies the gateway's key |
 | Configurable logging | Must | ✅ stdout + optional log file |
 | Configuration via TOML, CLI | Must | ✅ |
 | Usage documentation | Must | ✅ [User guide](../user/README.md) (installation, deployment, configuration reference, systemd, Docker), `--help` |
