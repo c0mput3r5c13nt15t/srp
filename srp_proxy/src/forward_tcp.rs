@@ -16,6 +16,9 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+//! Proxy side of TCP forwarding: every QUIC stream opened by the gateway
+//! becomes a TCP connection to the application.
+
 use log::{error, info};
 use quinn::Connection;
 use std::net::SocketAddr;
@@ -25,10 +28,10 @@ use tokio_util::sync::CancellationToken;
 async fn handle_tcp_stream(
     mut send: quinn::SendStream,
     mut recv: quinn::RecvStream,
-    endpoint_addr: SocketAddr,
+    app_addr: SocketAddr,
 ) {
     let result = async {
-        let tcp = TcpStream::connect(endpoint_addr).await?;
+        let tcp = TcpStream::connect(app_addr).await?;
         let (mut tcp_r, mut tcp_w) = tcp.into_split();
 
         let quic_to_tcp = async {
@@ -53,9 +56,9 @@ async fn handle_tcp_stream(
     }
 }
 
-pub async fn proxy_tcp_stream(
+pub async fn forward_tcp(
     connection: Connection,
-    endpoint_addr: SocketAddr,
+    app_addr: SocketAddr,
     shutdown: CancellationToken,
 ) -> anyhow::Result<()> {
     let mut tasks = JoinSet::new();
@@ -77,7 +80,7 @@ pub async fn proxy_tcp_stream(
                     }
                 };
 
-                let addr = endpoint_addr;
+                let addr = app_addr;
 
                 tasks.spawn(async move {
                     handle_tcp_stream(send, recv, addr).await;

@@ -1,16 +1,20 @@
 [package]
 name = "srp_proxy"
-version = "0.1.0"
-edition = "2024"
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+license.workspace = true
+repository.workspace = true
 
 [dependencies]
-tokio = { version = "1", features = ["full"] }
-shared = { path = "../shared" }
-log = "0.4.29"
-quinn = "0.11"
-rustls = "0.23"
-anyhow = "1.0.102"
-serde_json = "1.0.149"
-tokio-util = "0.7.18"
-bytes = "1.11.1"
-ed25519-dalek = { version = "3.0.0", features = ["pem"] }
+shared.workspace = true
+
+anyhow.workspace = true
+ed25519-dalek.workspace = true
+log.workspace = true
+quinn.workspace = true
+rustls.workspace = true
+serde_json.workspace = true
+tokio.workspace = true
+thiserror.workspace = true
+tokio-util.workspace = true

@@ -1,4 +1,24 @@
-use crate::Healthcheck;
+/*
+ *  SRP - Secure Reverse Proxy
+ *  Copyright (C) 2026  SRP Team
+ *
+ *  This program is free software: you can redistribute it and/or modify
+ *  it under the terms of the GNU Affero General Public License as
+ *  published by the Free Software Foundation, either version 3 of the
+ *  License, or (at your option) any later version.
+ *
+ *  This program is distributed in the hope that it will be useful,
+ *  but WITHOUT ANY WARRANTY; without even the implied warranty of
+ *  MERCHANTABILITY or FITNESS FOR A PARTICULAR PURPOSE.  See the
+ *  GNU Affero General Public License for more details.
+ *
+ *  You should have received a copy of the GNU Affero General Public License
+ *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
+ */
+
+//! Monitoring via healthchecks.io compatible ping URLs.
+
+use crate::config::Healthcheck;
 use log::{debug, warn};
 use std::time::Duration;
 use tokio::task::JoinHandle;
@@ -65,18 +85,6 @@ pub async fn ping(
             }
         }
     }
-}
-
-pub async fn spawn_fail(
-    client: &reqwest::Client,
-    config: Option<&Healthcheck>,
-    msg: impl Into<String>,
-) {
-    let msg = msg.into();
-    let Some(config) = config.cloned() else { return };
-    let client = client.clone();
-
-    tokio::spawn(async move { ping(&client, Some(&config), Ping::Fail, Some(&msg)).await });
 }
 
 pub fn spawn_heartbeat(

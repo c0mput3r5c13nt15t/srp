@@ -8,29 +8,42 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
+  lint:
+    name: Formatting and Lints
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Check formatting
+        run: cargo fmt --all --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets --locked -- -D warnings
+
   test:
     name: Testing
     runs-on: ubuntu-latest
-    steps: 
+    steps:
       - uses: actions/checkout@v4
-      - name: Perform Unit Tests
-        run: cargo test --release
+      - uses: Swatinem/rust-cache@v2
+      - name: Perform Unit and End-to-End Tests
+        run: cargo test --workspace --release --locked
 
   build-debug:
     name: Build Debug Version
-    needs: test
+    needs: [lint, test]
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4
+    - uses: Swatinem/rust-cache@v2
     - name: Building
-      run: cargo build
+      run: cargo build --locked
     - name: Upload binaries
       uses: actions/upload-artifact@v4
       with:
         name: rust-binaries
         path: |
           target/debug/srp_proxy
-          target/release/srp_gateway
+          target/debug/srp_gateway
 
   build-release:
     name: Build Release Version
@@ -43,8 +56,10 @@ jobs:
 
     steps:
       - uses: actions/checkout@v4
+      # No build cache here: this job can write releases, so it must not
+      # consume a cache that other (e.g. pull request) jobs could populate.
       - name: Building
-        run: cargo build --release
+        run: cargo build --release --locked
       - name: Publish Prerelease
         uses: softprops/action-gh-release@v2
         with:

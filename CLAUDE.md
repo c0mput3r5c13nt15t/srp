@@ -11,13 +11,13 @@ The architecture is documented with the [arc42](https://arc42.org) template in [
 | [02 Architecture Constraints](docs/arc42/02_architecture_constraints.md) | Technical, security, operational and design constraints you must not violate |
 | [03 Context and Scope](docs/arc42/03_context_and_scope.md) | Actors and what is in or out of scope |
 | [04 Solution Strategy](docs/arc42/04_solution_strategy.md) | Core approach: gateway/proxy split, QUIC, TCP and UDP, explicit configuration |
-| [05 Building Block View](docs/arc42/05_building_block_view.md) | Static structure (*still template*; see the code map below) |
+| [05 Building Block View](docs/arc42/05_building_block_view.md) | Crates, modules and their interfaces |
 | [06 Runtime View](docs/arc42/06_runtime_view.md) | Registration, TCP, UDP and shutdown flows |
 | [07 Deployment View](docs/arc42/07_deployment_view.md) | Topology and deployment variants |
 | [08 Concepts](docs/arc42/08_concepts.md) | Cross-cutting concepts (*still template*; see the conventions below) |
 | [09 Architecture Decisions](docs/arc42/09_architecture_decisions.md) | Decisions made so far. Don't silently reverse them. |
 | [10 Quality Requirements](docs/arc42/10_quality_requirements.md) | Security, reliability, performance, transparency, operability, maintainability |
-| [11 Risks and Technical Debts](docs/arc42/11_technical_risks.md) | (*still template*; see the known debts below) |
+| [11 Risks and Technical Debts](docs/arc42/11_technical_risks.md) | Prioritised list of known security risks, bugs, performance issues and tech debt |
 | [12 Glossary](docs/arc42/12_glossary.md) | Use these terms in code, comments, docs and PRs |
 
 ### Terminology (from the glossary)
@@ -60,86 +60,69 @@ Keep the existing style: Markdown, one file per chapter, short sections. Don't c
 
 ## Commands
 
-Cargo workspace (`resolver = "1"`). Run from the repo root:
+Cargo workspace (`resolver = "3"`, edition 2024, MSRV 1.88). Run from the repo root:
 
 ```bash
-cargo build                         # debug build of all crates
-cargo test --release                # what CI runs (.github/workflows/rust.yml)
-cargo clippy --all-targets          # lint
-cargo fmt --all                     # format (default rustfmt settings)
+cargo build                                              # debug build of all crates
+cargo test --workspace                                   # unit + in-process e2e tests
+cargo clippy --workspace --all-targets -- -D warnings    # lint (CI fails on warnings)
+cargo fmt --all                                          # format (CI runs --check)
 
 cargo run -p srp_gateway -- -c examples/tcp/gateway.toml -v
 cargo run -p srp_proxy   -- -c examples/tcp/proxy.toml -v
 ```
 
+If `cargo` is not found, it is in `~/.cargo/bin`.
+
 CLI flags (both binaries): `-c/--config <file>` (required), `-q` quiet, `-v` verbose (info), `-d` debug. These three are mutually exclusive.
 
-End-to-end test with Docker (gateway, proxy, and a Caddy application on two separate networks):
+Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D warnings` and `cargo test --workspace` must pass. For changes to networking or the protocol, also run the real binaries with the `examples/` configs (see [docs/benchmark.md](docs/benchmark.md) for `iperf3`).
 
-```bash
-cd testing && docker compose up --build    # then: curl http://127.0.0.1:8080
-```
+## Tests
 
-Before you say a change is done, run `cargo build`, `cargo clippy --all-targets` and `cargo test`, and fix any new warnings. For changes to networking or the protocol, also run the gateway and proxy locally with the `examples/` configs (see [docs/benchmark.md](docs/benchmark.md) for `iperf3`).
+- **Unit tests** live next to the code (`#[cfg(test)]`). The control protocol is generic over `AsyncRead`/`AsyncWrite`, so test it with `tokio::io::duplex`, not with QUIC (see `shared/src/protocol.rs`, `srp_gateway/src/auth.rs`).
+- **End-to-end tests** are in [e2e_tests/](e2e_tests/). They run echo application → gateway → proxy in one process on `127.0.0.1`. Only the harness `e2e_tests/src/lib.rs` knows the gateway and proxy APIs. When an API changes, adapt the harness, not the tests.
+- **Known bugs** are documented as tests with `#[ignore = "<ID>: …"]`. When you fix the bug, remove the `ignore`. `cargo test -p e2e_tests -- --ignored` shows what is still broken.
+- Every config file in `examples/` and `testing/` is parsed by a unit test in `shared/src/config.rs`. Add new example files there.
+- Docker setup (`testing/`, gateway + proxy + Caddy on two networks): `cd testing && docker compose up --build`. Currently broken, see #49 / BUG-1 / BUG-2.
 
-## Code map (complements arc42 ch. 5)
+## Code map
 
-| File | Purpose |
-|---|---|
-| `shared/src/lib.rs` | Wire types (`ProxyConfigRequest`, `GatewayConfigResponse`, `Protocol`), config structs, `Args`, constants (`MAX_MSG_SIZE`, `NONCE_SIZE`) |
-| `shared/src/config.rs` | TOML config parsing, `HEALTHCHECKS_URL` env fallback |
-| `shared/src/logging.rs` | stdout and optional file logging |
-| `shared/src/healthchecks.rs` | healthchecks.io heartbeat and start/fail/log pings |
-| `shared/src/proxy_udp.rs` | UDP datagram framing (`parse_quic_data`) |
-| `srp_gateway/src/main.rs` | Accept loop, `authenticate_proxy`, `receive_configuration_from_proxy`, binding the exposed listener |
-| `srp_gateway/src/configuration.rs` | QUIC server endpoint, self-signed cert, transport settings |
-| `srp_gateway/src/proxy_{tcp,udp}.rs` | Gateway side of forwarding |
-| `srp_proxy/src/main.rs` | Connect, `authenticate_to_gateway`, `configure_gateway`, start forwarding |
-| `srp_proxy/src/certificate_validation.rs` | `SkipServerVerification` (accepts any cert, see the known debts below) |
-| `srp_proxy/src/proxy_{tcp,udp}.rs` | Proxy side of forwarding |
+See [arc42 ch. 5](docs/arc42/05_building_block_view.md) for the building blocks and the role of each module. In short:
+`shared::{protocol, datagram, config, cli, logging, healthchecks, service}`,
+`srp_gateway::{lib (Gateway), auth, endpoint, forward_tcp, forward_udp}`,
+`srp_proxy::{lib (run_proxy, ProxyOptions), certificate_validation, forward_tcp, forward_udp}`.
+Each `main.rs` only loads the config and calls `shared::service::run`.
 
-## Wire protocol (details for arc42 ch. 6)
+## Wire protocol
 
-If you change one side of the protocol, change the other side in the same PR. Gateway and proxy must stay in sync.
+Defined once in `shared::protocol` (the module docs describe the handshake); arc42 ch. 6 describes the flows. If you change the wire format, change both sides in the same PR, and update the test `wire_format_is_stable`. Keys: see [docs/authentication.md](docs/authentication.md).
 
-1. **Authentication** (first bidirectional stream, opened by the proxy):
-   proxy → `u32` big-endian name length (1..=128) + UTF-8 proxy name;
-   gateway → 32-byte random nonce;
-   proxy → 64-byte Ed25519 signature over the nonce;
-   gateway → JSON `GatewayConfigResponse`, then finishes the stream.
-   Keys: see [docs/authentication.md](docs/authentication.md).
-2. **Config request** (second bidirectional stream): proxy → JSON `ProxyConfigRequest`, then finish; gateway → JSON `GatewayConfigResponse`.
-3. **TCP forwarding**: one QUIC bidirectional stream per client TCP connection, opened by the gateway, with `tokio::io::copy` in both directions.
-4. **UDP forwarding**: QUIC datagrams framed as `[client_id: u64 BE][payload]`. The gateway maps client `SocketAddr` ↔ id.
-
-**Security invariant in `authenticate_proxy`:** the gateway must not reveal *why* authentication failed. An unknown proxy name must not cause an early return. It is checked against a placeholder all-zero key, so the timing and the response look the same as for a wrong signature. Only gateway misconfiguration (unreadable or invalid pubkey file) may exit early.
+**Security invariant in `srp_gateway::auth`:** the gateway must not reveal *why* authentication failed. An unknown proxy name must give the same answer, with the same timing, as a wrong signature. Only gateway misconfiguration (unreadable or invalid pubkey file) may exit early. ⚠️ The current placeholder-key implementation of this is broken: see SEC-1 in ch. 11.
 
 ## Code conventions (candidates for arc42 ch. 8)
 
 - **License header**: every `.rs` file starts with the AGPL-3.0 header block ("SRP - Secure Reverse Proxy, Copyright (C) 2026 SRP Team"). Add it to new files.
-- **Errors**: use `anyhow::Result` and `anyhow::anyhow!(...)` in binaries, and `thiserror` for typed errors in `shared` (`shared/src/errors.rs`). Prefer `?` over `unwrap()`/`expect()` outside of startup code.
+- **Errors**: libraries (`shared`, `srp_gateway`, `srp_proxy` `lib.rs`) return typed `thiserror` enums (`ProtocolError`, `ConfigError`, `GatewayError`, `AuthError`, `ProxyError`). `anyhow` is only used in `main.rs` and, for now, inside the forwarding loops. No `unwrap()`/`expect()` on runtime input. Format error chains with `shared::service::error_chain`.
 - **Async and shutdown**: tokio. Shutdown goes through a `CancellationToken` that is passed down and checked in `tokio::select!` loops. Child tasks run in a `JoinSet` that is drained on exit. New long-running loops must follow the same pattern.
 - **Logging**: the `log` macros (`error!/warn!/info!/debug!`). Do not use `println!`.
-- **Config**: TOML, deserialized into structs in `shared/src/lib.rs`. When you add a config field, update the examples in `examples/` and `testing/`, and ch. 7 "Configuration model".
-- **Editions**: `shared` uses edition 2021, the binaries use edition 2024 (`let`-chains are used). Docker images use `rust:1.88`.
+- **Config**: TOML, deserialized into the structs in `shared/src/config.rs`. When you add a config field, update the examples in `examples/` and `testing/`, and ch. 7 "Configuration model".
+- **Dependencies**: declare versions only in `[workspace.dependencies]` in the root `Cargo.toml`. In crates, use `foo.workspace = true`.
+- **Known open issues** are marked in the code with `TODO(<ID>)`, using the ID from ch. 11.
 - Code comments and docs are in English.
 
-## Known risks and technical debts (move to arc42 ch. 11 once it is filled in)
+## Known risks and technical debts
 
-- **No unit tests yet** (ch. 1 asks for "High test coverage"). Good candidates: `parse_quic_data`, `resolve_healthchecks`, the logging level argument check, config parsing, and an auth round-trip over a local QUIC endpoint.
-- The proxy skips gateway certificate verification (`SkipServerVerification`) because the gateway uses a fresh self-signed cert on each start. This weakens the Security quality goal and needs cert pinning or real certs.
-- `app_addr` must be an IPv4 address. Docker service names are not resolved (TODO in `shared/src/lib.rs`).
-- The gateway checks whether the port is free for TCP only, not for UDP.
-- `parse_gateway_config` / `parse_proxy_config` duplicate each other and panic on errors.
-- The gateway reads the pubkey with `.as_str().unwrap()`, which panics on a non-string TOML value.
+See [arc42 ch. 11](docs/arc42/11_technical_risks.md). Each item there has an ID (`SEC-1`, `BUG-3`, `TD-2`, …) and a priority. Reference the ID in commits and PRs, and update the chapter when you fix an item.
 
 ## Git and PR workflow
 
 - Never commit or push directly to `main`. CI publishes a prerelease on every push to `main`.
 - Branch names follow `<issue-number>-<type>-<short-slug>`, for example `6-feature-integration-of-monitoring-tools`.
 - PR titles usually start with `[PR] ...`. Reference the issue (`Closes #N`).
-- Keep PRs focused. CI (`cargo test --release`, then a build) must pass. Include arc42 updates in the same PR as the code change.
-- `Cargo.lock` is gitignored. Do not commit it.
+- Keep PRs focused. CI (fmt + clippy, `cargo test --workspace --release --locked`, then a build) must pass. Include arc42 updates in the same PR as the code change.
+- Commit messages: imperative subject with a type prefix (`refactor:`, `fix:`, `test:`, `ci:`, `build:`, `docs:`), issue numbers in the subject or body, and ch. 11 IDs in the body.
+- `Cargo.lock` is committed. Commit dependency updates together with the change that needs them.
 
 ## Sensitive files
 

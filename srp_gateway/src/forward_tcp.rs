@@ -16,13 +16,16 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+//! Gateway side of TCP forwarding: every client connection on the exposed
+//! port gets its own bidirectional QUIC stream to the proxy.
+
 use anyhow::Result;
 use log::{error, info};
 use quinn::Connection;
 use tokio::{net::TcpListener, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
-pub async fn proxy_tcp_stream(
+pub async fn forward_tcp(
     connection: Connection,
     listener: TcpListener,
     shutdown: CancellationToken,

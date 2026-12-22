@@ -16,24 +16,26 @@
  *  along with this program.  If not, see <https://www.gnu.org/licenses/>.
  */
 
+//! Gateway side of UDP forwarding: datagrams from clients on the exposed
+//! port are tagged with a per-client id and sent as QUIC datagrams
+//! (see `shared::datagram`).
+
 use anyhow::Result;
-use bytes::BytesMut;
 use log::{debug, error, info};
 use quinn::Connection;
 use std::{collections::HashMap, net::SocketAddr};
 use tokio::net::UdpSocket;
 use tokio_util::sync::CancellationToken;
 
-use shared::proxy_udp::{UDP_BUFFER_SIZE_BYTES, parse_quic_data};
+use shared::datagram::{self, UDP_BUFFER_SIZE_BYTES};
 
-pub async fn proxy_udp_stream(
+pub async fn forward_udp(
     connection: Connection,
     socket: UdpSocket,
     shutdown: CancellationToken,
 ) -> Result<()> {
     let mut buf = vec![0u8; UDP_BUFFER_SIZE_BYTES];
     // two maps for O(1) access to the id / addr for incoming UDP / QUIC packets
-    // TODO: make sure ids don't overflow
     let mut addr_to_id: HashMap<SocketAddr, u64> = HashMap::new();
     let mut id_to_addr: HashMap<u64, SocketAddr> = HashMap::new();
     let mut next_id: u64 = 1;
@@ -82,13 +84,9 @@ pub async fn proxy_udp_stream(
                         id
                     }
                 };
+                let msg = datagram::encode(id, &buf[..len]);
 
-                // Encode: [client_id | payload]
-                let mut msg = BytesMut::with_capacity(8 + len);
-                msg.extend_from_slice(&id.to_be_bytes());
-                msg.extend_from_slice(&buf[..len]);
-
-                if let Err(e) = connection.send_datagram(msg.freeze()) {
+                if let Err(e) = connection.send_datagram(msg) {
                     error!("[udp] send_datagram error: {e}");
                 }
             }
@@ -103,7 +101,7 @@ pub async fn proxy_udp_stream(
                     }
                 };
 
-                let Ok((id, payload)) = parse_quic_data(&data) else {
+                let Ok((id, payload)) = datagram::decode(&data) else {
                     error!("[udp proxy] QUIC parse error");
                     break;
                 };
