@@ -1,0 +1,30 @@
+# mdBook configuration for the documentation website (GitHub Pages).
+# Build locally: mdbook build docs   (output: target/book)
+#         or:    mdbook serve docs --open
+
+[book]
+title = "SRP: Secure Reverse Proxy"
+authors = ["SRP Team"]
+language = "en"
+src = "."
+
+[build]
+build-dir = "../target/book"
+create-missing = false
+# Without the default "index" preprocessor, README.md stays README.html,
+# so the relative links between the Markdown files work on the website
+# exactly as on GitHub.
+use-default-preprocessors = false
+
+[preprocessor.links]
+
+[output.html]
+site-url = "/srp/"
+git-repository-url = "https://github.com/c0mput3r5c13nt15t/srp"
+edit-url-template = "https://github.com/c0mput3r5c13nt15t/srp/edit/main/docs/{path}"
+additional-js = ["theme/mermaid-init.js"]
+# The arc42 chapters carry their own numbers.
+no-section-label = true
+
+[output.html.search]
+enable = true
