@@ -20,7 +20,9 @@ sudo cp deploy/systemd/srp_gateway.service /etc/systemd/system/   # or srp_proxy
 sudo systemctl daemon-reload
 ```
 
-## 2. Create a key pair for the proxy
+## 2. Create the keys
+
+The proxy and the gateway each get a key pair, and each side receives the public key of the other.
 
 On the **proxy host**:
 
@@ -38,6 +40,22 @@ On the **gateway host**, save the public key as `/etc/srp/keys/web.pub.pem`:
 sudo install -m 0640 -o root -g srp web.pub.pem /etc/srp/keys/web.pub.pem
 ```
 
+Then create the gateway's own key pair there:
+
+```bash
+cd /tmp
+openssl genpkey -algorithm ed25519 -out gateway.pem -outpubkey gateway.pub.pem
+sudo install -m 0640 -o root -g srp gateway.pem /etc/srp/keys/gateway.pem
+shred -u gateway.pem
+cat gateway.pub.pem  # copy this to the proxy host
+```
+
+Back on the **proxy host**, save the gateway's public key as `/etc/srp/keys/gateway.pub.pem`:
+
+```bash
+sudo install -m 0640 -o root -g srp gateway.pub.pem /etc/srp/keys/gateway.pub.pem
+```
+
 ## 3. Configure the gateway
 
 `/etc/srp/gateway.toml`:
@@ -46,6 +64,7 @@ sudo install -m 0640 -o root -g srp web.pub.pem /etc/srp/keys/web.pub.pem
 [gateway]
 bind_addr = "0.0.0.0"
 bind_port = 7000
+private_key = "keys/gateway.pem"
 
 [gateway.pubkeys]
 "web" = "keys/web.pub.pem"
@@ -72,6 +91,7 @@ The log should show `listening for proxies on 0.0.0.0:7000/quic`. If your provid
 name = "web"
 gateway_addr = "203.0.113.10"
 gateway_port = 7000
+gateway_pubkey = "keys/gateway.pub.pem"
 app_addr = "127.0.0.1"
 app_port = 8000
 expose_addr = "0.0.0.0"
@@ -120,6 +140,7 @@ For each additional service, create a key pair, add the public key to `[gateway.
 |---|---|
 | Proxy: `connection to gateway lost … timed out` | The proxy cannot reach the gateway over **UDP**. Check `gateway_addr`/`gateway_port`, the gateway's firewall and the provider's security group for UDP. |
 | Proxy: `authentication to gateway failed` … `rejected by gateway` | The gateway does not accept the proxy. Check that the proxy's `name` matches the entry in `[gateway.pubkeys]` exactly and that the public key belongs to the private key. The gateway deliberately does not say which of the two is wrong. |
+| Proxy: `the gateway's key does not match gateway_pubkey` | The file in `gateway_pubkey` does not belong to the gateway's `private_key`, for example after the gateway got a new key. Copy the current public key from the gateway host. If the key has not changed, someone else may be answering at the gateway's address. |
 | Proxy: `gateway rejected the config request` … `cannot expose 0.0.0.0:80/tcp: Address already in use` | Something else on the gateway host uses the port (e.g. a web server), or another proxy exposes it already. |
 | Proxy: `cannot expose …: Permission denied` | Ports below 1024 need `CAP_NET_BIND_SERVICE`; the systemd unit grants it. If you start the gateway by hand, use a port from 1024 up or `sudo setcap cap_net_bind_service=+ep /usr/local/bin/srp_gateway`. |
 | Gateway does not start: `cannot load proxy public keys` (`cannot read public key file …` or `invalid public key in …`) | A path in `[gateway.pubkeys]` is wrong or not readable for the `srp` user. Relative paths start from `/etc/srp`. |

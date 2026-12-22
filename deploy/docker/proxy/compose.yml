@@ -1,6 +1,7 @@
 # SRP proxy next to the application. See docs/user/docker.md.
 #
-#   1. Put the proxy's private key in ./keys/web.pem, readable by uid 10001.
+#   1. Put the proxy's private key in ./keys/web.pem, readable by uid 10001,
+#      and the gateway's public key in ./keys/gateway.pub.pem.
 #   2. Set gateway_addr in proxy.toml to the gateway's public IPv4 address.
 #   3. docker compose up -d --build
 

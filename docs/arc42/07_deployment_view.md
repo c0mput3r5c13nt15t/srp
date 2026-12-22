@@ -62,6 +62,7 @@ Both components are configured via TOML files. The configuration defines:
 
 - bind addresses and ports
 - gateway connection details
+- keys: each side has its own private key and knows the public key of the other side
 - local application target
 - public exposure target
 - protocol type

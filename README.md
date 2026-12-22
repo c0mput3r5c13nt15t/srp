@@ -13,7 +13,7 @@ Client ──TCP/UDP──▶ Gateway ◀══QUIC tunnel══▶ Proxy ──
 - **Any TCP or UDP service**: from a web server to a game server.
 - **Transparent gateway**: it forwards bytes without reading or changing them. TLS ends at your application, not at the relay.
 - **Works behind NAT**: the proxy connects *out* to the gateway; no port forwarding on your router.
-- **Authenticated tunnels**: each proxy has its own Ed25519 key; the tunnel is a QUIC (TLS 1.3) connection.
+- **Authenticated tunnels**: gateway and proxies verify each other with Ed25519 keys; the tunnel is a QUIC (TLS 1.3) connection.
 - **Small and simple**: two static-config binaries, one TOML file each. Runs as a systemd service or in Docker.
 - **Monitoring**: optional heartbeats to [healthchecks.io](https://healthchecks.io) (or a self-hosted instance).
 

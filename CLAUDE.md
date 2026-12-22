@@ -95,7 +95,7 @@ Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D
 See [arc42 ch. 5](docs/arc42/05_building_block_view.md) for the building blocks and the role of each module. In short:
 `shared::{protocol, datagram, tcp_relay, config, cli, logging, healthchecks, service}`,
 `srp_gateway::{lib (Gateway), auth, endpoint, forward_tcp, forward_udp}`,
-`srp_proxy::{lib (run_proxy, ProxyOptions), certificate_validation, forward_tcp, forward_udp}`.
+`srp_proxy::{lib (run_proxy, ProxyOptions), gateway_verification, forward_tcp, forward_udp}`.
 Each `main.rs` only loads the config and calls `shared::service::run`.
 
 Other folders: `docs/arc42/` (architecture), `docs/user/` (user guide: installation, deployment, configuration, keys, systemd, Docker), `deploy/` (systemd units, Docker Compose files for real deployments), `examples/` (local example configs and sample keys), `testing/` (Docker and network-namespace test setups). `docs/` is published as a website with mdBook (`docs/book.toml`, `docs/SUMMARY.md`); add new pages to `SUMMARY.md`.

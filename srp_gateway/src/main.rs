@@ -28,9 +28,13 @@ async fn main() -> Result<()> {
 
     let settings = config.gateway;
     service::run("gateway", config.healthchecks, |shutdown| async move {
-        Gateway::bind(settings.bind_socket(), settings.pubkeys)?
-            .run(shutdown)
-            .await
+        Gateway::bind(
+            settings.bind_socket(),
+            &settings.private_key,
+            settings.pubkeys,
+        )?
+        .run(shutdown)
+        .await
     })
     .await?;
     Ok(())

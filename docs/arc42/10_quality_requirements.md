@@ -47,4 +47,5 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-13 | Transparency | The application speaks first (SMTP, MySQL) → the client receives the greeting without sending anything | e2e `tcp_application_may_speak_first` |
 | Q-14 | Security (integrity) | One side resets its TCP connection → the other side sees a reset, not a complete transfer | e2e `tcp_reset_by_*` |
 | Q-15 | Reliability | Clients use up the gateway's file descriptors → no busy loop, service resumes when they leave | `testing/netns-e2e.sh` |
+| Q-16 | Security | Someone answers at the gateway's address without the gateway's key → the proxy refuses the connection | e2e `proxy_refuses_a_gateway_with_another_key` |
 

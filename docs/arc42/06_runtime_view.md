@@ -7,7 +7,7 @@ The most relevant runtime behavior is the establishment of a QUIC connection bet
 ## Proxy registration and connection setup
 
 1. The proxy reads its configuration.
-2. It connects to the gateway via QUIC.
+2. It connects to the gateway via QUIC and checks the gateway's key against its config. If the key differs, the proxy stops with an error and sends nothing about itself.
 3. It authenticates: it sends its name, the gateway answers with a random nonce, and the proxy signs the nonce together with a value derived from the TLS session (channel binding). The gateway checks the signature with the proxy's public key.
 4. It sends a config request describing the service to be exposed.
 5. The gateway binds the requested public port (TCP or UDP).

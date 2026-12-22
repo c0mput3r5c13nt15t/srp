@@ -14,6 +14,7 @@ Relative paths in a config file (keys, log file) are resolved against the **work
 [gateway]
 bind_addr = "0.0.0.0"     # address to listen on for proxies
 bind_port = 7000          # UDP port for the QUIC tunnels
+private_key = "keys/gateway.pem"  # the gateway's Ed25519 private key (PEM, PKCS#8)
 
 # One entry per proxy: name = path of its public key (PEM)
 [gateway.pubkeys]
@@ -33,6 +34,7 @@ interval = 60
 |---|---|---|---|
 | `gateway.bind_addr` | IPv4 address | yes | Local address on which the gateway accepts tunnels. `0.0.0.0` means all interfaces. |
 | `gateway.bind_port` | port | yes | UDP port for the tunnels (QUIC). Open it in the firewall. |
+| `gateway.private_key` | path | yes | The gateway's own private key, which identifies it to the proxies. See [Authentication and keys](authentication.md). |
 | `gateway.pubkeys` | table name → path | yes | The proxies that may connect. The key is the proxy's `name`, the value the path of its Ed25519 public key. Only these proxies can log in. |
 
 All key files are read once at startup. If one of them is missing or invalid, the gateway does not start. To add or remove a proxy, edit the table and restart the gateway.
@@ -44,6 +46,7 @@ All key files are read once at startup. If one of them is missing or invalid, th
 name = "web"                      # must match a key in the gateway's [gateway.pubkeys]
 gateway_addr = "203.0.113.10"     # public IPv4 address of the gateway
 gateway_port = 7000               # the gateway's bind_port
+gateway_pubkey = "keys/gateway.pub.pem"  # the gateway's public key (PEM)
 app_addr = "127.0.0.1"            # where the application listens
 app_port = 8000
 expose_addr = "0.0.0.0"           # address on the gateway host to open
@@ -65,6 +68,7 @@ interval = 60
 | `proxy.name` | string, 1 to 128 bytes | yes | Name of this proxy. The gateway looks up the public key under this name. |
 | `proxy.gateway_addr` | IPv4 address | yes | Address of the gateway. Host names are not supported. |
 | `proxy.gateway_port` | port | yes | The gateway's `bind_port`. |
+| `proxy.gateway_pubkey` | path | yes | The gateway's public key. The proxy refuses any gateway with another key. |
 | `proxy.app_addr` | IPv4 address | yes | Address of the application, as seen from the proxy host. |
 | `proxy.app_port` | port | yes | Port of the application. |
 | `proxy.expose_addr` | IPv4 address | yes | Address **on the gateway host** where clients connect. `0.0.0.0` for all interfaces; `127.0.0.1` makes the service reachable only on the gateway host itself (useful behind a local web server). |

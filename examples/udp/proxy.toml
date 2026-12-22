@@ -2,6 +2,7 @@
 name = "udp_proxy"
 gateway_addr = "127.0.0.1"
 gateway_port = 7000
+gateway_pubkey = "./examples/keys/sample_pubkey_gateway.pem"
 app_addr = "127.0.0.1"
 app_port = 5201
 expose_addr = "127.0.0.1"

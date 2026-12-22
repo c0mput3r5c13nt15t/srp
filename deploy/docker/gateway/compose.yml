@@ -1,6 +1,7 @@
 # SRP gateway on the public server. See docs/user/docker.md.
 #
 #   1. Put the proxies' public keys in ./keys/ and list them in gateway.toml.
+#      Put the gateway's private key in ./keys/gateway.pem, readable by uid 10001.
 #   2. Publish the tunnel port and every port your proxies expose (below).
 #   3. docker compose up -d --build
 

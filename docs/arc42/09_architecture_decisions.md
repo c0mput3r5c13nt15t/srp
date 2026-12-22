@@ -37,11 +37,11 @@ The system is not limited to HTTP-style traffic. It supports both stream-based a
 
 ## Decision 7: bind the proxy's signature to the TLS session
 
-**Context:** the proxy authenticates by signing a nonce from the gateway. The proxy does not verify the gateway's certificate yet (a new self-signed certificate is created on every start). A man in the middle could relay the nonce and the signature between the proxy and the real gateway and take over the session.
+**Context:** the proxy authenticates by signing a nonce from the gateway. When this was decided, the proxy did not verify the gateway's certificate. A man in the middle could relay the nonce and the signature between the proxy and the real gateway and take over the session.
 
 **Decision:** the proxy signs `context ‖ nonce ‖ channel binding`. Both sides derive the channel binding from their own TLS session with the TLS exporter (label `EXPORTER-srp-proxy-authentication-v1`).
 
-**Consequences:** a relayed signature is invalid, without any extra configuration. Gateway and proxy of different protocol versions are incompatible. The proxy still cannot tell a fake gateway from the real one; that needs certificate pinning (chapter 11, SEC-2).
+**Consequences:** a relayed signature is invalid, without any extra configuration. Gateway and proxy of different protocol versions are incompatible. The signature alone does not let the proxy recognise a fake gateway; decision 10 adds that.
 
 ## Decision 8: no reconnect loop in the proxy, rely on the supervisor
 
@@ -59,3 +59,10 @@ The system is not limited to HTTP-style traffic. It supports both stream-based a
 
 **Consequences:** the answer is always right, and errors such as "address already in use" reach the operator of the proxy.
 
+## Decision 10: the proxy trusts one gateway key
+
+**Context:** the proxy accepted any gateway certificate, so whoever could redirect its traffic could pose as the gateway and reach the application (SEC-2). Certificates from a public authority would need a domain name and renewal, and the proxy would have to trust every authority.
+
+**Decision:** the gateway has a permanent Ed25519 key pair. The proxy config contains the path of the gateway's public key, and the proxy accepts only a gateway that proves it holds the private key. Both settings are required; there is no insecure mode. The gateway still creates a self-signed certificate on every start, but only as a container for the key.
+
+**Consequences:** gateway and proxies authenticate each other with the same kind of key, created by the same command. The operator must copy the gateway's public key to every proxy, and replacing the gateway's key means updating every proxy.
