@@ -163,7 +163,7 @@ srp_proxy   -c <CONFIG_FILE> [-q | -v | -d]
 |---|---|
 | Proxy name | 1 to 128 bytes |
 | Concurrent TCP connections per tunnel | 4096 |
-| UDP clients per tunnel | 4096; a client is forgotten after 120 s without traffic |
+| UDP clients per tunnel | 4096; a client is forgotten after 120 s without traffic, or when a new client needs its place |
 | UDP datagram size | about 1200 bytes, depending on the path MTU between gateway and proxy. Larger datagrams are dropped, with a warning in the log. |
 | Handshake | must finish within 10 s, otherwise the gateway closes the connection |
 

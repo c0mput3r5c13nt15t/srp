@@ -14,7 +14,7 @@
 #                                                                    .26.0.5 (UDP echo :5353)
 #
 # Checks TCP (HTTP via the tunnel) and UDP (echo via the tunnel), and that
-# the gateway survives running out of file descriptors.
+# gateway and UDP proxy survive running out of file descriptors.
 #
 # Usage: testing/netns-e2e.sh [BIN_DIR]    (default: target/debug)
 # Needs: unshare, nsenter, prlimit (util-linux), ip (iproute2), python3.
@@ -63,8 +63,20 @@ new_ns() { # sets NS to the pid of a process that owns a new network namespace
 }
 new_ns; PROXY_NS=$NS
 new_ns; APP_NS=$NS
-sleep 0.2
 in_ns() { local pid=$1; shift; nsenter --target "$pid" --net "$@"; }
+# For background commands: `exec` makes $! the pid of the command itself
+# instead of a subshell, so that cleanup reaches it.
+exec_in_ns() { local pid=$1; shift; exec nsenter --target "$pid" --net "$@"; }
+
+# Until `unshare` has run, the process is still in our own namespace.
+for ns in "$PROXY_NS" "$APP_NS"; do
+    for _ in {1..100}; do
+        [[ $(readlink "/proc/$ns/ns/net") != "$(readlink /proc/self/ns/net)" ]] && continue 2
+        sleep 0.1
+    done
+    echo "no network namespace after 10 s" >&2
+    exit 1
+done
 
 # "internet": this namespace (gateway, client) <-> proxy
 ip link add inet0 type veth peer name inet1
@@ -83,10 +95,10 @@ in_ns "$APP_NS" sh -c 'ip link set lo up && ip addr add 172.26.0.4/24 dev home1 
 step "starting applications (HTTP on 172.26.0.4:80, UDP echo on 172.26.0.5:5353)"
 mkdir "$WORK/www"
 echo "hello from the application" > "$WORK/www/index.html"
-in_ns "$APP_NS" python3 -m http.server 80 --bind 172.26.0.4 --directory "$WORK/www" \
+exec_in_ns "$APP_NS" python3 -m http.server 80 --bind 172.26.0.4 --directory "$WORK/www" \
     > "$WORK/app-http.log" 2>&1 &
 PIDS+=($!)
-in_ns "$APP_NS" python3 "$REPO/testing/udp_echo.py" 172.26.0.5 5353 > "$WORK/app-udp.log" 2>&1 &
+exec_in_ns "$APP_NS" python3 "$REPO/testing/udp_echo.py" 172.26.0.5 5353 > "$WORK/app-udp.log" 2>&1 &
 PIDS+=($!)
 
 # ---------------------------------------------------- gateway and proxies
@@ -98,12 +110,16 @@ step "starting gateway on 172.25.0.2:7000 (testing/gateway.toml)"
 "$BIN_DIR/srp_gateway" -c testing/gateway.toml -d > "$WORK/gateway.log" 2>&1 &
 GATEWAY=$!
 PIDS+=("$GATEWAY")
-sleep 0.5
+for _ in {1..100}; do
+    grep -q "listening" "$WORK/gateway.log" && break
+    sleep 0.1
+done
 
 step "starting proxies in their own namespace (testing/proxy.toml, testing/proxy-udp.toml)"
 for config in proxy proxy-udp; do
-    in_ns "$PROXY_NS" "$BIN_DIR/srp_proxy" -c "testing/$config.toml" -d > "$WORK/$config.log" 2>&1 &
-    PIDS+=($!)
+    exec_in_ns "$PROXY_NS" "$BIN_DIR/srp_proxy" -c "testing/$config.toml" -d > "$WORK/$config.log" 2>&1 &
+    PROXY=$! # in the end: the UDP proxy
+    PIDS+=("$PROXY")
 done
 
 # ------------------------------------------------------------------ tests
@@ -164,6 +180,28 @@ while True:
         if time.time() > deadline:
             raise SystemExit(f"the gateway did not recover: {e}")
         time.sleep(0.2)
+print("    ok")
+EOF
+
+step "file descriptors: the UDP proxy still serves new clients (SEC-6)"
+prlimit --pid "$PROXY" --nofile=40:40
+python3 - <<'EOF'
+import socket
+
+for i in range(60):
+    client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    client.settimeout(1)
+    message = f"client {i}".encode()
+    for attempt in range(3):
+        client.sendto(message, ("172.25.0.2", 8081))
+        try:
+            answer = client.recv(100)
+            break
+        except TimeoutError:
+            pass
+    else:
+        raise SystemExit(f"UDP: client {i} got no answer")
+    assert answer == message, f"UDP: unexpected answer {answer!r}"
 print("    ok")
 EOF
 

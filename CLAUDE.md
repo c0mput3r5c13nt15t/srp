@@ -94,7 +94,7 @@ Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D
 ## Code map
 
 See [arc42 ch. 5](docs/arc42/05_building_block_view.md) for the building blocks and the role of each module. In short:
-`shared::{protocol, datagram, tcp_relay, config, cli, logging, healthchecks, service}`,
+`shared::{protocol, datagram, client_table, tcp_relay, config, cli, logging, healthchecks, service}`,
 `srp_gateway::{lib (Gateway), auth, endpoint, forward_tcp, forward_udp}`,
 `srp_proxy::{lib (run_proxy, ProxyOptions), gateway_verification, forward_tcp, forward_udp}`.
 Each `main.rs` only loads the config and calls `shared::service::run`.

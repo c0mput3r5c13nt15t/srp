@@ -20,7 +20,7 @@ WorkingDirectory=/etc/srp
 ExecStart=/usr/local/bin/srp_proxy --config /etc/srp/proxy-%i.toml --verbose
 # The proxy exits when the tunnel is lost; systemd starts it again
 # (arc42 chapter 9, decision 8).
-Restart=always
+Restart=on-failure
 RestartSec=5s
 # Optional, e.g. HEALTHCHECKS_URL=https://hc-ping.com/<uuid>
 EnvironmentFile=-/etc/srp/proxy-%i.env

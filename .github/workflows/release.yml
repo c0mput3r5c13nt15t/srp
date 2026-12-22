@@ -68,7 +68,8 @@ jobs:
 
   images:
     name: Docker image ${{ matrix.component }}
-    needs: check
+    # A published image cannot be taken back: only push when all else works.
+    needs: [check, binaries]
     runs-on: ubuntu-latest
     permissions:
       contents: read

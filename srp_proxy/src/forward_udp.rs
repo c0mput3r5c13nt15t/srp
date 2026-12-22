@@ -19,14 +19,18 @@
 //! Proxy side of UDP forwarding: one UDP socket towards the application per
 //! client id, so the application sees each client as a separate peer.
 
-use std::{collections::HashMap, net::SocketAddr, sync::Arc};
+use std::{io::ErrorKind, net::SocketAddr, sync::Arc};
 
 use anyhow::Result;
 use bytes::Bytes;
 use log::{debug, info, warn};
 use quinn::{Connection, ConnectionError, SendDatagramError};
-use shared::datagram::{
-    self, CLIENT_IDLE_TIMEOUT, CLIENT_SWEEP_INTERVAL, ClientId, MAX_CLIENTS, UDP_BUFFER_SIZE_BYTES,
+use shared::{
+    client_table::ClientTable,
+    datagram::{
+        self, CLIENT_IDLE_TIMEOUT, CLIENT_SWEEP_INTERVAL, ClientId, MAX_CLIENTS, RECV_RETRY_DELAY,
+        UDP_BUFFER_SIZE_BYTES,
+    },
 };
 use tokio::{net::UdpSocket, sync::mpsc, task::JoinHandle, time::Instant};
 use tokio_util::sync::CancellationToken;
@@ -46,7 +50,7 @@ pub async fn forward_udp(
     app_addr: SocketAddr,
     shutdown: CancellationToken,
 ) -> Result<()> {
-    let mut clients: HashMap<ClientId, AppSocket> = HashMap::new();
+    let mut clients: ClientTable<AppSocket> = ClientTable::new(MAX_CLIENTS);
     let (response_tx, mut response_rx) = mpsc::channel::<(ClientId, Bytes)>(RESPONSE_QUEUE);
     let mut sweep = tokio::time::interval(CLIENT_SWEEP_INTERVAL);
     let mut warned_too_large = false;
@@ -64,11 +68,9 @@ pub async fn forward_udp(
             }
 
             _ = sweep.tick() => {
-                let now = Instant::now();
-                let before = clients.len();
-                clients.retain(|_, c| now.duration_since(c.last_seen) <= CLIENT_IDLE_TIMEOUT);
-                if clients.len() < before {
-                    debug!("[udp] closed {} idle application sockets", before - clients.len());
+                let removed = clients.remove_idle(Instant::now(), CLIENT_IDLE_TIMEOUT);
+                if !removed.is_empty() {
+                    debug!("[udp] closed {} idle application sockets", removed.len());
                 }
             }
 
@@ -87,26 +89,21 @@ pub async fn forward_udp(
                     }
                 };
 
-                let client = match clients.get_mut(&id) {
-                    Some(client) => client,
-                    None => {
-                        if clients.len() >= MAX_CLIENTS {
-                            debug!("[udp] client limit ({MAX_CLIENTS}) reached, dropping datagram for client {id}");
+                if clients.get(id, Instant::now()).is_none() {
+                    match open_app_socket(id, app_addr, &response_tx, &mut clients).await {
+                        Ok(socket) => {
+                            info!("[udp] new client {id}");
+                            clients.insert(id, socket, Instant::now());
+                        }
+                        Err(e) => {
+                            warn!("[udp] cannot open socket to application {app_addr}: {e}");
                             continue;
                         }
-                        match AppSocket::connect(id, app_addr, response_tx.clone()).await {
-                            Ok(socket) => {
-                                info!("[udp] new client {id}");
-                                clients.entry(id).or_insert(socket)
-                            }
-                            Err(e) => {
-                                warn!("[udp] cannot open socket to application {app_addr}: {e}");
-                                continue;
-                            }
-                        }
                     }
+                }
+                let Some(client) = clients.get(id, Instant::now()) else {
+                    continue;
                 };
-                client.last_seen = Instant::now();
                 if let Err(e) = client.socket.send(payload).await {
                     debug!("[udp] send to application for client {id} failed: {e}");
                 }
@@ -114,9 +111,8 @@ pub async fn forward_udp(
 
             // Application -> tunnel
             Some((id, msg)) = response_rx.recv() => {
-                if let Some(client) = clients.get_mut(&id) {
-                    client.last_seen = Instant::now();
-                }
+                // An answer counts as activity of the client.
+                clients.get(id, Instant::now());
                 match connection.send_datagram(msg) {
                     Ok(()) => {}
                     Err(SendDatagramError::TooLarge) => {
@@ -144,12 +140,34 @@ fn tunnel_closed(reason: ConnectionError) -> Result<()> {
     }
 }
 
+/// Open the socket towards the application for a new client.
+///
+/// The process may run out of file descriptors long before the table is full
+/// (the usual limit is 1024). Then the client that has been silent the
+/// longest makes room, as it does when the table is full (SEC-6).
+async fn open_app_socket(
+    id: ClientId,
+    app_addr: SocketAddr,
+    responses: &mpsc::Sender<(ClientId, Bytes)>,
+    clients: &mut ClientTable<AppSocket>,
+) -> std::io::Result<AppSocket> {
+    let error = match AppSocket::connect(id, app_addr, responses.clone()).await {
+        Ok(socket) => return Ok(socket),
+        Err(e) => e,
+    };
+    let Some(oldest) = clients.remove_oldest() else {
+        return Err(error);
+    };
+    debug!("[udp] {error}; closing the application socket that was silent for longest");
+    oldest.close().await;
+    AppSocket::connect(id, app_addr, responses.clone()).await
+}
+
 /// The socket towards the application for one client, plus the task that
 /// reads the application's answers from it.
 struct AppSocket {
     socket: Arc<UdpSocket>,
     reader: JoinHandle<()>,
-    last_seen: Instant,
 }
 
 impl AppSocket {
@@ -178,16 +196,24 @@ impl AppSocket {
                     }
                     // E.g. ICMP port unreachable: the application is not
                     // (yet) listening. Keep the socket, later datagrams may work.
-                    Err(e) => debug!("[udp] receive from application for client {id}: {e}"),
+                    Err(e) => {
+                        debug!("[udp] receive from application for client {id}: {e}");
+                        if e.kind() != ErrorKind::ConnectionRefused {
+                            tokio::time::sleep(RECV_RETRY_DELAY).await;
+                        }
+                    }
                 }
             }
         });
 
-        Ok(Self {
-            socket,
-            reader,
-            last_seen: Instant::now(),
-        })
+        Ok(Self { socket, reader })
+    }
+
+    /// Close the socket and wait until its file descriptor is free.
+    async fn close(mut self) {
+        self.reader.abort();
+        // Fails with "cancelled", which is what we want.
+        let _ = (&mut self.reader).await;
     }
 }
 
