@@ -136,6 +136,9 @@ mod tests {
                     || (request.starts_with("POST") && request.ends_with("\r\n\r\n"))
                 {
                     let len = stream.read(&mut buf).await.unwrap();
+                    if len == 0 {
+                        break; // closed early; reading again would never end
+                    }
                     request.push_str(std::str::from_utf8(&buf[..len]).unwrap());
                 }
                 let answer =
