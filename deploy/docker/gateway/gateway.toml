@@ -8,3 +8,7 @@ private_key = "keys/gateway.pem"
 # Proxy name = public key, relative to /app in the container.
 [gateway.pubkeys]
 "web" = "keys/web.pub.pem"
+
+# The ports each proxy may expose. Without an entry: any port.
+[gateway.allowed_ports]
+"web" = [80]

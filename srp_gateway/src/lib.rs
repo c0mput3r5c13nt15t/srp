@@ -27,7 +27,7 @@ use std::{
     time::Duration,
 };
 
-use log::{error, info, warn};
+use log::{debug, error, info, warn};
 use quinn::{Connection, Endpoint, VarInt};
 use shared::protocol::{
     self, CHANNEL_BINDING_LABEL, CHANNEL_BINDING_SIZE, ChannelBinding, GatewayResponse, Protocol,
@@ -37,6 +37,7 @@ use thiserror::Error;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
     net::{TcpListener, UdpSocket},
+    sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
@@ -54,6 +55,9 @@ use forward_udp::forward_udp;
 
 /// Proxy name → path of the proxy's public key.
 pub type PublicKeys = HashMap<String, PathBuf>;
+
+/// Proxy name → ports the proxy may expose.
+pub type AllowedPorts = HashMap<String, Vec<u16>>;
 
 /// Errors that stop the gateway as a whole.
 #[derive(Debug, Error)]
@@ -81,6 +85,9 @@ pub enum GatewayError {
 
     #[error("cannot determine local address of QUIC endpoint")]
     LocalAddr(#[source] std::io::Error),
+
+    #[error("allowed_ports names the proxy {0:?}, which is not in pubkeys")]
+    AllowedPortsForUnknownProxy(String),
 
     #[error("cannot load proxy public keys")]
     Keys(#[from] KeyError),
@@ -110,12 +117,19 @@ enum HandshakeError {
 pub struct Gateway {
     endpoint: Endpoint,
     keys: Arc<KeyStore>,
+    allowed_ports: Arc<AllowedPorts>,
     handshake_timeout: Duration,
+    /// One permit per connection that has not completed its handshake.
+    pending_handshakes: Arc<Semaphore>,
 }
 
 /// How long a connected proxy may take to authenticate and send its config
 /// request (SEC-4).
 pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
+
+/// How many connections may be in the handshake at the same time. Further
+/// ones are refused, so strangers cannot use up the gateway's memory (SEC-4).
+pub const DEFAULT_MAX_PENDING_HANDSHAKES: usize = 256;
 
 impl Gateway {
     /// Load the gateway's private key and the proxies' public keys, and bind
@@ -130,8 +144,30 @@ impl Gateway {
         Ok(Self {
             endpoint,
             keys: Arc::new(keys),
+            allowed_ports: Arc::default(),
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
+            pending_handshakes: Arc::new(Semaphore::new(DEFAULT_MAX_PENDING_HANDSHAKES)),
         })
+    }
+
+    /// Limit which ports the named proxies may expose (SEC-5). Proxies that
+    /// are not named may expose any port.
+    ///
+    /// Fails for names without a public key: a typo would otherwise leave
+    /// the proxy without a limit.
+    pub fn with_allowed_ports(mut self, allowed: AllowedPorts) -> Result<Self, GatewayError> {
+        if let Some(name) = allowed.keys().find(|name| !self.keys.contains(name)) {
+            return Err(GatewayError::AllowedPortsForUnknownProxy(name.clone()));
+        }
+        self.allowed_ports = Arc::new(allowed);
+        Ok(self)
+    }
+
+    /// Change the limit of simultaneous handshakes (default
+    /// [`DEFAULT_MAX_PENDING_HANDSHAKES`]).
+    pub fn with_max_pending_handshakes(mut self, max: usize) -> Self {
+        self.pending_handshakes = Arc::new(Semaphore::new(max));
+        self
     }
 
     /// Change the handshake timeout (default [`DEFAULT_HANDSHAKE_TIMEOUT`]).
@@ -161,7 +197,14 @@ impl Gateway {
                     let Some(incoming) = incoming else {
                         break;
                     };
+                    let Ok(pending) = Arc::clone(&self.pending_handshakes).try_acquire_owned()
+                    else {
+                        debug!("too many pending handshakes, refusing {}", incoming.remote_address());
+                        incoming.refuse();
+                        continue;
+                    };
                     let keys = Arc::clone(&self.keys);
+                    let allowed_ports = Arc::clone(&self.allowed_ports);
                     let shutdown = shutdown.clone();
                     let handshake_timeout = self.handshake_timeout;
                     tasks.spawn(async move {
@@ -171,7 +214,7 @@ impl Gateway {
                         };
                         match connection {
                             Ok(connection) => {
-                                serve_proxy(connection, &keys, handshake_timeout, shutdown).await
+                                serve_proxy(connection, &keys, &allowed_ports, handshake_timeout, pending, shutdown).await
                             }
                             Err(e) => warn!("incoming connection failed: {e}"),
                         }
@@ -203,7 +246,9 @@ impl Gateway {
 async fn serve_proxy(
     connection: Connection,
     keys: &KeyStore,
+    allowed_ports: &AllowedPorts,
     handshake_timeout: Duration,
+    pending: OwnedSemaphorePermit,
     shutdown: CancellationToken,
 ) {
     info!("connection from {}", connection.remote_address());
@@ -215,7 +260,7 @@ async fn serve_proxy(
             connection.close(CLOSE_SHUTDOWN, b"gateway shutting down");
             return;
         }
-        result = tokio::time::timeout(handshake_timeout, handshake(&connection, keys)) => result,
+        result = tokio::time::timeout(handshake_timeout, handshake(&connection, keys, allowed_ports)) => result,
     };
     let exposed = match handshake {
         Ok(Ok(exposed)) => exposed,
@@ -237,6 +282,8 @@ async fn serve_proxy(
             return;
         }
     };
+
+    drop(pending);
 
     let result = match exposed {
         Exposed::Tcp(listener) => forward_tcp(connection, listener, shutdown).await,
@@ -260,7 +307,11 @@ enum Exposed {
 
 /// Run the control handshake (authentication, then config request) with a
 /// freshly connected proxy. On success, the requested port is already bound.
-async fn handshake(connection: &Connection, keys: &KeyStore) -> Result<Exposed, HandshakeError> {
+async fn handshake(
+    connection: &Connection,
+    keys: &KeyStore,
+    allowed_ports: &AllowedPorts,
+) -> Result<Exposed, HandshakeError> {
     let binding = channel_binding(connection)?;
     let (mut send, mut recv) = connection.accept_bi().await?;
     let auth = authenticate_proxy(&mut recv, &mut send, keys, &binding).await;
@@ -274,7 +325,7 @@ async fn handshake(connection: &Connection, keys: &KeyStore) -> Result<Exposed, 
     );
 
     let (mut send, mut recv) = connection.accept_bi().await?;
-    let result = expose_requested_port(&mut recv, &mut send).await;
+    let result = expose_requested_port(&mut recv, &mut send, allowed_ports.get(&name)).await;
     if result.is_err() {
         deliver(send).await;
     }
@@ -305,7 +356,13 @@ async fn deliver(send: quinn::SendStream) {
 /// The port is bound *before* the answer is sent, so the answer is always
 /// right (BUG-4: a separate "is the port free?" check was racy and only
 /// covered TCP on 127.0.0.1).
-async fn expose_requested_port<R, W>(recv: &mut R, send: &mut W) -> Result<Exposed, ProtocolError>
+///
+/// `allowed_ports` is `None` if the proxy may expose any port.
+async fn expose_requested_port<R, W>(
+    recv: &mut R,
+    send: &mut W,
+    allowed_ports: Option<&Vec<u16>>,
+) -> Result<Exposed, ProtocolError>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -314,9 +371,15 @@ where
     info!("received config request from proxy: {request:?}");
 
     let addr = SocketAddr::new(IpAddr::V4(request.expose_addr), request.expose_port);
-    let bound = match request.protocol {
-        Protocol::Tcp => TcpListener::bind(addr).await.map(Exposed::Tcp),
-        Protocol::Udp => UdpSocket::bind(addr).await.map(Exposed::Udp),
+    let allowed = allowed_ports.is_none_or(|ports| ports.contains(&request.expose_port));
+    let bound = if !allowed {
+        Err("the port is not in allowed_ports for this proxy".to_owned())
+    } else {
+        match request.protocol {
+            Protocol::Tcp => TcpListener::bind(addr).await.map(Exposed::Tcp),
+            Protocol::Udp => UdpSocket::bind(addr).await.map(Exposed::Udp),
+        }
+        .map_err(|e| e.to_string())
     };
     let protocol = format!("{:?}", request.protocol).to_lowercase();
 

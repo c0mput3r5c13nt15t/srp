@@ -488,3 +488,75 @@ async fn proxy_refuses_a_gateway_with_another_key() {
             .is_err()
     );
 }
+
+#[tokio::test]
+async fn proxy_may_only_expose_its_allowed_ports() {
+    let app = spawn_tcp_echo().await;
+    let mut spec = ProxySpec::new(SampleKey::Tcp, Protocol::Tcp, app);
+    let allowed = [("tcp_proxy".to_owned(), vec![spec.expose_port])].into();
+    let gateway = run_gateway(bind_gateway().with_allowed_ports(allowed).unwrap());
+
+    let _proxy = spawn_proxy(gateway.addr, &spec, gateway.shutdown.clone());
+    let exposed = SocketAddr::from(([127, 0, 0, 1], spec.expose_port));
+    assert_eq!(tcp_roundtrip(exposed, b"allowed").await, b"allowed");
+
+    spec.expose_port = free_port(Protocol::Tcp);
+    let error = run_proxy_to_completion(gateway.addr, &spec)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("not in allowed_ports"),
+        "unexpected error: {error:#}"
+    );
+
+    // A proxy without an entry is not limited.
+    let other = ProxySpec::new(SampleKey::Udp, Protocol::Tcp, app);
+    let _other = spawn_proxy(gateway.addr, &other, gateway.shutdown.clone());
+    let exposed = SocketAddr::from(([127, 0, 0, 1], other.expose_port));
+    assert_eq!(tcp_roundtrip(exposed, b"unlimited").await, b"unlimited");
+
+    gateway.shutdown.cancel();
+}
+
+#[tokio::test]
+async fn allowed_ports_for_an_unknown_proxy_are_an_error() {
+    let typo = [("tcp_proxi".to_owned(), vec![80])].into();
+    assert!(bind_gateway().with_allowed_ports(typo).is_err());
+}
+
+#[tokio::test]
+async fn pending_handshakes_are_limited() {
+    // SEC-4: connections that never log in must not pile up.
+    let gateway = run_gateway(bind_gateway().with_max_pending_handshakes(1));
+    let app = spawn_tcp_echo().await;
+    let spec = ProxySpec::new(SampleKey::Tcp, Protocol::Tcp, app);
+
+    let (_endpoint, silent) = silent_connection(gateway.addr).await;
+    let error = run_proxy_to_completion(gateway.addr, &spec)
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{error:#}").contains("refused"),
+        "unexpected error: {error:#}"
+    );
+
+    // Logged-in proxies do not count: two of them fit once the silent
+    // connection is gone.
+    silent.close(0u32.into(), b"");
+    for key in [SampleKey::Tcp, SampleKey::Udp] {
+        let spec = ProxySpec::new(key, Protocol::Tcp, app);
+        let exposed = SocketAddr::from(([127, 0, 0, 1], spec.expose_port));
+        timeout(TIMEOUT, async {
+            // The gateway may need a moment to notice the closed connection.
+            while TcpStream::connect(exposed).await.is_err() {
+                let proxy = spawn_proxy(gateway.addr, &spec, gateway.shutdown.clone());
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                drop(proxy);
+            }
+        })
+        .await
+        .expect("a proxy could not log in after the silent connection was gone");
+    }
+
+    gateway.shutdown.cancel();
+}
