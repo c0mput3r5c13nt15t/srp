@@ -51,7 +51,7 @@ The example configs also contain a `[healthchecks]` section with a placeholder U
 
 Know these before you rely on SRP (details in [arc42 chapter 11](../arc42/11_technical_risks.md)):
 
-- **Every authenticated proxy may expose any port** on the gateway (SEC-5). Only give keys to proxies you trust.
+- **A proxy may expose any port** on the gateway unless you limit it with [`allowed_ports`](configuration.md#gateway) (SEC-5).
 - **UDP datagrams larger than roughly 1200 bytes are dropped** (BUG-7). The exact limit depends on the path MTU between gateway and proxy. Most games, DNS and VoIP stay below it.
 - **The proxy does not reconnect by itself** (BUG-8). It exits when the tunnel is lost; let systemd or Docker restart it (both guides configure that).
 - **IPv4 only** (TD-6). All addresses in the config files are IPv4 addresses, not host names.

@@ -6,3 +6,7 @@ private_key = "./examples/keys/sample_privkey_gateway.pem"
 [gateway.pubkeys]
 "tcp_proxy" = "./examples/keys/sample_pubkey_tcp.pem"
 "udp_proxy" = "./examples/keys/sample_pubkey_udp.pem"
+
+[gateway.allowed_ports]
+"tcp_proxy" = [8080]
+"udp_proxy" = [8081]

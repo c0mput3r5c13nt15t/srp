@@ -101,6 +101,10 @@ impl KeyStore {
         })
     }
 
+    pub(crate) fn contains(&self, name: &str) -> bool {
+        self.keys.contains_key(name)
+    }
+
     /// The key for `name`, or the placeholder key. The flag says which.
     fn get(&self, name: &str) -> (&VerifyingKey, bool) {
         match self.keys.get(name) {

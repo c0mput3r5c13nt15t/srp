@@ -123,17 +123,24 @@ pub fn start_gateway() -> TestGateway {
 }
 
 pub fn start_gateway_with(handshake_timeout: Duration) -> TestGateway {
+    run_gateway(bind_gateway().with_handshake_timeout(handshake_timeout))
+}
+
+/// A gateway that knows both sample proxies, before it runs.
+pub fn bind_gateway() -> Gateway {
     let pubkeys = [SampleKey::Tcp, SampleKey::Udp]
         .map(|key| (key.proxy_name().to_owned(), key.public_key_path()))
         .into();
 
-    let gateway = Gateway::bind(
+    Gateway::bind(
         SocketAddr::from((LOCALHOST, 0)),
         &keys_dir().join("sample_privkey_gateway.pem"),
         pubkeys,
     )
     .expect("bind gateway")
-    .with_handshake_timeout(handshake_timeout);
+}
+
+pub fn run_gateway(gateway: Gateway) -> TestGateway {
     let addr = gateway.local_addr().expect("gateway address");
     let shutdown = CancellationToken::new();
     let run = gateway.run(shutdown.clone());

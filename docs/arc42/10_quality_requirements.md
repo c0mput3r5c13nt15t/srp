@@ -48,4 +48,6 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-14 | Security (integrity) | One side resets its TCP connection → the other side sees a reset, not a complete transfer | e2e `tcp_reset_by_*` |
 | Q-15 | Reliability | Clients use up the gateway's file descriptors → no busy loop, service resumes when they leave | `testing/netns-e2e.sh` |
 | Q-16 | Security | Someone answers at the gateway's address without the gateway's key → the proxy refuses the connection | e2e `proxy_refuses_a_gateway_with_another_key` |
+| Q-17 | Security | A proxy asks for a port outside its `allowed_ports` → rejected with a reason, the port stays closed | e2e `proxy_may_only_expose_its_allowed_ports` |
+| Q-18 | Security | Many peers connect without logging in → at most 256 are kept, tunnels keep working | e2e `pending_handshakes_are_limited` |
 

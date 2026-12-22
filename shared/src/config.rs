@@ -78,6 +78,10 @@ pub struct GatewaySettings {
     pub private_key: PathBuf,
     /// Proxy name → path of the proxy's public key (PEM).
     pub pubkeys: HashMap<String, PathBuf>,
+    /// Proxy name → ports it may expose. A proxy without an entry may expose
+    /// any port.
+    #[serde(default)]
+    pub allowed_ports: HashMap<String, Vec<u16>>,
 }
 
 impl GatewaySettings {
@@ -240,6 +244,20 @@ mod tests {
         )
         .unwrap_err();
         assert!(err.message().contains("invalid type"), "{err}");
+    }
+
+    #[test]
+    fn allowed_ports_are_optional() {
+        const REQUIRED: &str = "[gateway]\nbind_addr = \"127.0.0.1\"\nbind_port = 7000\n\
+            private_key = \"k\"\n[gateway.pubkeys]\nweb = \"web.pub.pem\"\n";
+        let without: GatewayConfig = toml::from_str(REQUIRED).unwrap();
+        assert!(without.gateway.allowed_ports.is_empty());
+
+        let with: GatewayConfig = toml::from_str(&format!(
+            "{REQUIRED}[gateway.allowed_ports]\nweb = [80, 443]\n"
+        ))
+        .unwrap();
+        assert_eq!(with.gateway.allowed_ports["web"], [80, 443]);
     }
 
     #[test]

@@ -21,6 +21,10 @@ private_key = "keys/gateway.pem"  # the gateway's Ed25519 private key (PEM, PKCS
 "web"  = "keys/web.pub.pem"
 "game" = "keys/game.pub.pem"
 
+# Optional: the ports each proxy may expose
+[gateway.allowed_ports]
+"web" = [80, 443]
+
 [logging]                 # optional
 log_file = "/var/log/srp/gateway.log"
 log_level = "info"
@@ -36,6 +40,7 @@ interval = 60
 | `gateway.bind_port` | port | yes | UDP port for the tunnels (QUIC). Open it in the firewall. |
 | `gateway.private_key` | path | yes | The gateway's own private key, which identifies it to the proxies. See [Authentication and keys](authentication.md). |
 | `gateway.pubkeys` | table name → path | yes | The proxies that may connect. The key is the proxy's `name`, the value the path of its Ed25519 public key. Only these proxies can log in. |
+| `gateway.allowed_ports` | table name → list of ports | no | The ports a proxy may expose, for TCP and UDP. A proxy **without an entry may expose any port**; an empty list allows none. Every name must also be in `gateway.pubkeys`. |
 
 All key files are read once at startup. If one of them is missing or invalid, the gateway does not start. To add or remove a proxy, edit the table and restart the gateway.
 

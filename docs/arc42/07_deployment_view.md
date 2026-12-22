@@ -65,6 +65,7 @@ Both components are configured via TOML files. The configuration defines:
 - keys: each side has its own private key and knows the public key of the other side
 - local application target
 - public exposure target
+- optionally, which ports each proxy may expose
 - protocol type
 
 ## Packaging and operation

@@ -33,6 +33,7 @@ async fn main() -> Result<()> {
             &settings.private_key,
             settings.pubkeys,
         )?
+        .with_allowed_ports(settings.allowed_ports)?
         .run(shutdown)
         .await
     })

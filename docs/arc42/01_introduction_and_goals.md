@@ -63,7 +63,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 | High test coverage | Should | ✅ Unit tests, in-process e2e tests, network-namespace and Docker e2e |
 | Run as systemd service | Should | ✅ [Guide](../user/systemd.md) with unit files |
 | Docker images | Could | ✅ Dockerfiles for both components |
-| Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, bounded UDP state (SEC-4, SEC-6) |
+| Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state (SEC-4, SEC-6) |
 | Automatic TLS certificates, IDS/IPS | Could | ❌ Not planned for v1 |
 
 ## Quality Goals

@@ -68,6 +68,9 @@ private_key = "keys/gateway.pem"
 
 [gateway.pubkeys]
 "web" = "keys/web.pub.pem"
+
+[gateway.allowed_ports]
+"web" = [80]
 ```
 
 Open the firewall and start the service:
@@ -132,7 +135,7 @@ Create a check per component on [healthchecks.io](https://healthchecks.io) (or a
 
 ## More services
 
-For each additional service, create a key pair, add the public key to `[gateway.pubkeys]` (and restart the gateway), publish/open the new port on the gateway, and start another proxy instance (`srp_proxy@<name>` with `/etc/srp/proxy-<name>.toml`). A UDP service is configured the same way with `protocol = "udp"`.
+For each additional service, create a key pair, add the public key to `[gateway.pubkeys]` and the port to `[gateway.allowed_ports]` (and restart the gateway), publish/open the new port on the gateway, and start another proxy instance (`srp_proxy@<name>` with `/etc/srp/proxy-<name>.toml`). A UDP service is configured the same way with `protocol = "udp"`.
 
 ## Troubleshooting
 
@@ -143,6 +146,7 @@ For each additional service, create a key pair, add the public key to `[gateway.
 | Proxy: `the gateway's key does not match gateway_pubkey` | The file in `gateway_pubkey` does not belong to the gateway's `private_key`, for example after the gateway got a new key. Copy the current public key from the gateway host. If the key has not changed, someone else may be answering at the gateway's address. |
 | Proxy: `gateway rejected the config request` … `cannot expose 0.0.0.0:80/tcp: Address already in use` | Something else on the gateway host uses the port (e.g. a web server), or another proxy exposes it already. |
 | Proxy: `cannot expose …: Permission denied` | Ports below 1024 need `CAP_NET_BIND_SERVICE`; the systemd unit grants it. If you start the gateway by hand, use a port from 1024 up or `sudo setcap cap_net_bind_service=+ep /usr/local/bin/srp_gateway`. |
+| Proxy: `cannot expose …: the port is not in allowed_ports for this proxy` | Add the port to the proxy's entry in `[gateway.allowed_ports]` and restart the gateway. |
 | Gateway does not start: `cannot load proxy public keys` (`cannot read public key file …` or `invalid public key in …`) | A path in `[gateway.pubkeys]` is wrong or not readable for the `srp` user. Relative paths start from `/etc/srp`. |
 | Clients get a connection that is reset at once | The proxy cannot reach the application. Check `app_addr`/`app_port` from the proxy host (`curl http://127.0.0.1:8000/`). |
 | Large UDP packets are lost | Datagrams above about 1200 bytes do not fit through the tunnel (see [limitations](README.md#limitations-of-version-1)). The gateway and proxy logs show a warning. |
