@@ -51,4 +51,5 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-17 | Security | A proxy asks for a port outside its `allowed_ports` → rejected with a reason, the port stays closed | e2e `proxy_may_only_expose_its_allowed_ports` |
 | Q-18 | Security | Many peers connect without logging in → at most 256 are kept, tunnels keep working | e2e `pending_handshakes_are_limited` |
 | Q-19 | Operability | An administrator runs the Ansible playbook on fresh hosts → a working tunnel without manual steps; a second run changes nothing | `testing/ansible/run.sh` (CI) |
+| Q-20 | Performance | One client downloads or uploads through the tunnel on a 4-core server → at least 1 Gbit/s, less than 1 ms added to a round trip | [`testing/benchmark.py`](../benchmark.md) (by hand) |
 

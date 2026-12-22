@@ -66,3 +66,11 @@ The system is not limited to HTTP-style traffic. It supports both stream-based a
 **Decision:** the gateway has a permanent Ed25519 key pair. The proxy config contains the path of the gateway's public key, and the proxy accepts only a gateway that proves it holds the private key. Both settings are required; there is no insecure mode. The gateway still creates a self-signed certificate on every start, but only as a container for the key.
 
 **Consequences:** gateway and proxies authenticate each other with the same kind of key, created by the same command. The operator must copy the gateway's public key to every proxy, and replacing the gateway's key means updating every proxy.
+
+## Decision 11: users are not authenticated by SRP
+
+**Context:** the project proposal asks for services that are either public or restricted to authenticated users, for example through a VPN. That needs a client application on every user's device, or a login at the gateway.
+
+**Decision:** SRP authenticates gateway and proxies, but not the users of a service. A client application is out of scope for v1 (chapter 1), and a login at the gateway would contradict decision 3, because the gateway would have to understand the application's protocol.
+
+**Consequences:** every exposed port is public. A service that must be restricted needs its own login, or a tool such as an authenticating web server next to it. The proposal's requirement is met only for proxies.

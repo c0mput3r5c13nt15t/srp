@@ -44,6 +44,8 @@ Explicit TOML files, one per component (chapter 9, decision 4). Relative paths i
 | Automatic deployment | `testing/ansible/run.sh` | installs gateway and proxy with the Ansible playbook and real systemd, checks the tunnel on port 80 and that a second run changes nothing, in CI |
 | Docker | `testing/compose.yml` | the same topology with the Docker images |
 
+**Coverage:** the unit and in-process tests run 87 % of all lines (`cargo llvm-cov --workspace --ignore-filename-regex e2e_tests`, 22 December 2026, version 1.0.0; the unit test code itself counts too). Not covered are mainly the two `main.rs` files and the log setup; `testing/netns-e2e.sh` runs those with the real binaries.
+
 Known bugs are documented as tests marked `#[ignore = "<ID>"]` until they are fixed.
 
 Static checks in CI (`.github/workflows/`): `rustfmt`, `clippy -D warnings`, rustdoc warnings, `shellcheck`, `cargo deny` (security advisories, licenses, crate sources; `deny.toml`), `cargo machete` (unused dependencies), a build with the minimum supported Rust version, and naming checks for pull requests (branch, title, commit subjects).

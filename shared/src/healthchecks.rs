@@ -106,3 +106,82 @@ pub fn spawn_heartbeat(
         }
     })
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use tokio::{
+        io::{AsyncReadExt, AsyncWriteExt},
+        net::TcpListener,
+        sync::mpsc,
+        time::timeout,
+    };
+
+    /// A monitoring server that answers the first request with `first` and
+    /// all later ones with 200. Yields the requests it receives.
+    async fn server(first: &'static str) -> (Healthcheck, mpsc::UnboundedReceiver<String>) {
+        let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let config = Healthcheck {
+            url: format!("http://{}/uuid", listener.local_addr().unwrap()),
+            interval: Some(1),
+        };
+        let (requests, received) = mpsc::unbounded_channel();
+        tokio::spawn(async move {
+            let mut status = first;
+            while let Ok((mut stream, _)) = listener.accept().await {
+                let mut buf = vec![0; 4096];
+                let mut request = String::new();
+                // The headers and the body may arrive separately.
+                while !request.contains("\r\n\r\n")
+                    || (request.starts_with("POST") && request.ends_with("\r\n\r\n"))
+                {
+                    let len = stream.read(&mut buf).await.unwrap();
+                    request.push_str(std::str::from_utf8(&buf[..len]).unwrap());
+                }
+                let answer =
+                    format!("HTTP/1.1 {status}\r\ncontent-length: 0\r\nconnection: close\r\n\r\n");
+                stream.write_all(answer.as_bytes()).await.unwrap();
+                let _ = requests.send(request);
+                status = "200 OK";
+            }
+        });
+        (config, received)
+    }
+
+    #[tokio::test]
+    async fn failure_ping_contains_the_reason() {
+        let (config, mut requests) = server("200 OK").await;
+        ping(&client_build(), Some(&config), Ping::Fail, Some("reason")).await;
+        let request = requests.recv().await.unwrap();
+        assert!(request.starts_with("POST /uuid/fail "), "{request}");
+        assert!(request.ends_with("reason"), "{request}");
+    }
+
+    #[tokio::test]
+    async fn failed_ping_is_repeated() {
+        let (config, mut requests) = server("500 Internal Server Error").await;
+        ping(&client_build(), Some(&config), Ping::Success, None).await;
+        for _ in 0..2 {
+            let request = requests.try_recv().expect("not repeated");
+            assert!(request.starts_with("GET /uuid "), "{request}");
+        }
+        assert!(requests.try_recv().is_err(), "repeated after a success");
+    }
+
+    #[tokio::test]
+    async fn heartbeat_repeats_until_shutdown() {
+        let (config, mut requests) = server("200 OK").await;
+        let shutdown = CancellationToken::new();
+        let heartbeat = spawn_heartbeat(client_build(), Some(config), shutdown.clone());
+        for _ in 0..2 {
+            timeout(Duration::from_secs(5), requests.recv())
+                .await
+                .expect("no heartbeat");
+        }
+        shutdown.cancel();
+        timeout(Duration::from_secs(5), heartbeat)
+            .await
+            .expect("heartbeat ignores the shutdown")
+            .unwrap();
+    }
+}

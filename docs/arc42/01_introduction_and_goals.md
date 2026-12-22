@@ -22,13 +22,14 @@ Expose self-hosted apps from your home network to the internet via an external g
 + Automatic TLS certificates (letsencrypt certbot)
 + IDS/IPS integration
 #### Won't have
-+ Client application 
++ Client application
++ Authentication of users at the gateway (chapter 9, decision 11)
 
 ### Non-Functional
 #### Must have
 + Configuration via .toml config file
 + CLI interface
-+ TLS termination of HTTPS connections at proxy
++ End-to-end TLS: HTTPS connections terminate at the application, neither at the gateway nor at the proxy
 + Usage documentation (Manpage for CLI)
 + Proxying is transparent to clients
 #### Should have
@@ -46,7 +47,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 + Fancy UI
 
 
-## Status of the requirements (v1.0 release candidate)
+## Status of the requirements (v1.0)
 
 | Requirement | Priority | Status |
 |---|---|---|
@@ -60,8 +61,8 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Pre-built GNU/Linux binaries | Should | ✅ CI publishes binaries for every version and every commit on `main` |
 | Resilience to network interruptions | Should | ⚠️ Partly: the proxy exits with an error and is restarted by its supervisor (systemd, Docker); no built-in reconnect (BUG-8) |
 | Low resource demand | Should | ✅ |
-| Performance comparable to rathole/frp | Should | ⚠️ Not yet measured systematically (#35) |
-| High test coverage | Should | ✅ Unit tests, in-process e2e tests, network-namespace and Docker e2e |
+| Performance comparable to rathole/frp | Should | ⚠️ Partly: 2.4 Gbit/s, close to rathole with encryption, about half of frp ([benchmark](../benchmark.md)) |
+| High test coverage | Should | ✅ 87 % of all lines (chapter 8.7); unit tests, in-process e2e tests, network-namespace and Docker e2e |
 | Run as systemd service | Should | ✅ [Guide](../user/systemd.md) with unit files |
 | Docker images | Could | ✅ Published on `ghcr.io` for every version |
 | Automatic deployment (Ansible) | Could | ✅ [Playbook](../user/ansible.md) for gateway and proxies |
