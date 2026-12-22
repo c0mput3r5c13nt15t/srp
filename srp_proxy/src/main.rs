@@ -22,7 +22,7 @@ use srp_proxy::{ProxyOptions, run_proxy};
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args = Args::parse_args();
+    let args = Args::parse_args("srp_proxy");
     let config: config::ProxyConfig = config::load(&args.config)?;
     logging::init_from(&args, config.logging.as_ref())?;
 

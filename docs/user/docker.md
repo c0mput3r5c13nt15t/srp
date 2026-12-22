@@ -1,6 +1,6 @@
 # Running with Docker
 
-There is one image per component, built from the Dockerfiles in the repository (`srp_gateway/Dockerfile`, `srp_proxy/Dockerfile`). The images are not published to a registry yet, so you build them yourself.
+There is one image per component, published for every version: `ghcr.io/c0mput3r5c13nt15t/srp_gateway` and `ghcr.io/c0mput3r5c13nt15t/srp_proxy`. The Compose files below build the images from the repository instead (`srp_gateway/Dockerfile`, `srp_proxy/Dockerfile`).
 
 | Property | Value |
 |---|---|

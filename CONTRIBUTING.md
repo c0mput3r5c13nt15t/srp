@@ -95,6 +95,19 @@ cd testing && docker compose up --build     # the same topology with Docker
 - **Documentation website:** `docs/` is published on GitHub Pages with [mdBook](https://rust-lang.github.io/mdBook/) (`docs/book.toml`). New pages must be added to `docs/SUMMARY.md`. Preview with `mdbook serve docs --open`; CI checks the links of every pull request that touches `docs/`.
 - **Documentation in the same PR:** update arc42 when the architecture changes (see the table "Keeping arc42 in sync" in [CLAUDE.md](CLAUDE.md)), and the [user guide](docs/user/) when behaviour or configuration changes. A new config option needs updates in `examples/`, `testing/`, the [configuration reference](docs/user/configuration.md) and arc42 chapter 7.
 
+## Releases
+
+1. In a pull request, set the new version in `Cargo.toml` (`[workspace.package]`), run `cargo check` to update `Cargo.lock`, and describe the changes in `CHANGELOG.md`.
+2. After the merge, tag the commit on `main` and push the tag:
+
+   ```bash
+   git tag -a v1.0.0 -m "SRP 1.0.0" && git push origin v1.0.0
+   ```
+
+The workflow `release.yml` checks that the tag matches `Cargo.toml` and is on `main`, runs the tests, and publishes the binaries and the Docker images. A tag such as `v1.1.0-rc.1` becomes a prerelease.
+
+After the first release, make the two packages public once (GitHub profile → Packages → package settings), otherwise nobody else can pull the images.
+
 ## Security issues
 
 Please do **not** open a public issue for a vulnerability. Use GitHub's private vulnerability reporting ("Security" tab → "Report a vulnerability") or contact the maintainers directly.

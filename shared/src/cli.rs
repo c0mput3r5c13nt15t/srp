@@ -18,10 +18,11 @@
 
 //! Command line interface shared by `srp_gateway` and `srp_proxy`.
 
-use clap::Parser;
+use clap::{CommandFactory, FromArgMatches, Parser};
 
 #[derive(Parser, Debug)]
 #[command(name = "srp")]
+#[command(version)]
 #[command(about = "Secure reverse proxy for exposing services in private networks.")]
 pub struct Args {
     // See https://clig.dev/ for reference
@@ -58,8 +59,12 @@ pub struct Args {
 }
 
 impl Args {
-    pub fn parse_args() -> Self {
-        Self::parse()
+    /// Parse the command line. `binary` is the name that `--version` shows.
+    ///
+    /// Exits the process for `--help`, `--version` and invalid arguments.
+    pub fn parse_args(binary: &'static str) -> Self {
+        let matches = Self::command().name(binary).get_matches();
+        Self::from_arg_matches(&matches).unwrap_or_else(|e| e.exit())
     }
 }
 
@@ -73,6 +78,19 @@ mod tests {
         let args = Args::try_parse_from(["srp", "-c", "x.toml", "-v"]).unwrap();
         assert_eq!(args.config, "x.toml");
         assert!(args.verbose);
+    }
+
+    #[test]
+    fn version_needs_no_config() {
+        let error = Args::command()
+            .name("srp_gateway")
+            .try_get_matches_from(["srp_gateway", "--version"])
+            .unwrap_err();
+        assert_eq!(error.kind(), clap::error::ErrorKind::DisplayVersion);
+        assert_eq!(
+            error.to_string(),
+            format!("srp_gateway {}\n", env!("CARGO_PKG_VERSION"))
+        );
     }
 
     #[test]
