@@ -15,5 +15,6 @@ srp_proxy.workspace = true
 
 anyhow.workspace = true
 ed25519-dalek.workspace = true
+quinn.workspace = true
 tokio.workspace = true
 tokio-util.workspace = true

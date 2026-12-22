@@ -40,12 +40,14 @@ pub struct Args {
     #[arg(short = 'q')]
     #[arg(long = "quiet")]
     #[arg(help = "Only output errors")]
+    #[arg(conflicts_with_all = ["verbose", "debug"])]
     pub quiet: bool,
 
     // Also log INFO
     #[arg(short = 'v')]
     #[arg(long = "verbose")]
-    #[arg(help = " ")]
+    #[arg(help = "Also output informational messages")]
+    #[arg(conflicts_with = "debug")]
     pub verbose: bool,
 
     // Also log DEBUG
@@ -57,7 +59,28 @@ pub struct Args {
 
 impl Args {
     pub fn parse_args() -> Self {
-        use clap::Parser; // bring trait into scope internally
         Self::parse()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn config_is_required() {
+        assert!(Args::try_parse_from(["srp"]).is_err());
+        let args = Args::try_parse_from(["srp", "-c", "x.toml", "-v"]).unwrap();
+        assert_eq!(args.config, "x.toml");
+        assert!(args.verbose);
+    }
+
+    #[test]
+    fn log_level_flags_are_mutually_exclusive() {
+        // BUG-9: used to print an error and continue with WARN.
+        for flags in [["-q", "-v"], ["-q", "-d"], ["-v", "-d"]] {
+            let result = Args::try_parse_from(["srp", "-c", "x.toml", flags[0], flags[1]]);
+            assert!(result.is_err(), "{flags:?} accepted");
+        }
     }
 }

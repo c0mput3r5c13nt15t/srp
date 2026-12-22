@@ -31,14 +31,10 @@ pub enum LoggingError {
 
 /// Set up logging from the command line flags and the optional `[logging]`
 /// section of the config file.
-///
-/// Conflicting flags are reported on stderr and fall back to `WARN`.
 pub fn init_from(args: &Args, file: Option<&Logging>) -> Result<(), fern::InitError> {
+    // clap already rejects conflicting flags (see `cli::Args`).
     let stdout_level = stdout_log_level_filter_from_arguments(args.quiet, args.verbose, args.debug)
-        .unwrap_or_else(|err| {
-            eprintln!("Error: {err}");
-            LevelFilter::Warn
-        });
+        .unwrap_or(LevelFilter::Warn);
     match file {
         Some(file) => init(stdout_level, Some(&file.log_file), file.log_level),
         None => init(stdout_level, None, None),

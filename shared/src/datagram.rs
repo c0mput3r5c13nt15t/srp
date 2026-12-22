@@ -38,6 +38,19 @@ pub const HEADER_SIZE: usize = 8;
 
 pub type ClientId = u64;
 
+/// A UDP client that has sent nothing and received nothing for this long is
+/// forgotten (gateway: its id; proxy: its socket towards the application).
+/// Typical NAT timeouts for UDP are 30 s to a few minutes.
+pub const CLIENT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
+
+/// Upper bound for UDP clients tracked per tunnel. Datagrams from further new
+/// clients are dropped, so spoofed source addresses cannot exhaust memory or
+/// file descriptors (SEC-6).
+pub const MAX_CLIENTS: usize = 4096;
+
+/// How often idle clients are looked for.
+pub const CLIENT_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error("datagram of {0} bytes is too short to contain a client id")]
 pub struct DatagramTooShort(pub usize);
