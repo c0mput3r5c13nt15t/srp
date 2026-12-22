@@ -19,6 +19,7 @@
 //! Code shared by `srp_gateway` and `srp_proxy`.
 
 pub mod cli;
+pub mod client_table;
 pub mod config;
 pub mod datagram;
 pub mod healthchecks;

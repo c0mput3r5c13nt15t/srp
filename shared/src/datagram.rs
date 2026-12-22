@@ -43,13 +43,17 @@ pub type ClientId = u64;
 /// Typical NAT timeouts for UDP are 30 s to a few minutes.
 pub const CLIENT_IDLE_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(120);
 
-/// Upper bound for UDP clients tracked per tunnel. Datagrams from further new
-/// clients are dropped, so spoofed source addresses cannot exhaust memory or
-/// file descriptors (SEC-6).
+/// Upper bound for UDP clients tracked per tunnel, so spoofed source addresses
+/// cannot exhaust memory (SEC-6). See [`crate::client_table`] for what happens
+/// when it is reached.
 pub const MAX_CLIENTS: usize = 4096;
 
 /// How often idle clients are looked for.
 pub const CLIENT_SWEEP_INTERVAL: std::time::Duration = std::time::Duration::from_secs(15);
+
+/// Pause after a UDP socket failed to receive. A lasting error would otherwise
+/// be retried without end, at 100 % CPU.
+pub const RECV_RETRY_DELAY: std::time::Duration = std::time::Duration::from_millis(100);
 
 #[derive(Debug, Error, PartialEq, Eq)]
 #[error("datagram of {0} bytes is too short to contain a client id")]

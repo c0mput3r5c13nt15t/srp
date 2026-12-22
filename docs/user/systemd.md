@@ -68,7 +68,7 @@ If you also want a log file, set `log_file` below `/var/log/srp/`. systemd creat
 | Situation | What happens |
 |---|---|
 | Gateway crashes or fails | `Restart=on-failure`: restarted after 5 s |
-| Tunnel lost (network outage, gateway restarted) | The proxy exits with an error; `Restart=always` starts it again after 5 s, and it reconnects |
+| Tunnel lost (network outage, gateway restarted) | The proxy exits with an error; `Restart=on-failure` starts it again after 5 s, and it reconnects |
 | Gateway unreachable for a long time | The proxy keeps trying; `StartLimitIntervalSec=0` stops systemd from giving up |
 | `systemctl stop` | Clean shutdown on SIGTERM: tunnels are closed, a final healthchecks `log` ping is sent, exit code 0 |
 

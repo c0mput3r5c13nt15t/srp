@@ -13,10 +13,20 @@
     }
     const dark = ["coal", "navy", "ayu"].some((t) =>
         document.documentElement.classList.contains(t));
-    import("https://cdn.jsdelivr.net/npm/mermaid@11/dist/mermaid.esm.min.mjs")
-        .then(({ default: mermaid }) => {
-            mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "default" });
-            return mermaid.run({ querySelector: "div.mermaid" });
-        })
-        .catch((e) => console.error("mermaid", e));
+
+    // The browser refuses the file if its content is not exactly this release.
+    // To update: change the version, then set `integrity` to
+    // "sha384-" + (openssl dgst -sha384 -binary mermaid.min.js | base64 -w0).
+    const script = document.createElement("script");
+    script.src = "https://cdn.jsdelivr.net/npm/mermaid@11.17.2/dist/mermaid.min.js";
+    script.integrity = "sha384-EOXBFmc3gx5mb+vn0vPvvGqACToJD24hhacX5Yx+8NUUQrHIle/Qi5Bg9o3zKwW2";
+    script.crossOrigin = "anonymous";
+    script.onload = () => {
+        const mermaid = globalThis.mermaid;
+        mermaid.initialize({ startOnLoad: false, theme: dark ? "dark" : "default" });
+        mermaid.run({ querySelector: "div.mermaid" })
+            .catch((e) => console.error("mermaid", e));
+    };
+    script.onerror = () => console.error("mermaid: cannot load", script.src);
+    document.head.append(script);
 })();

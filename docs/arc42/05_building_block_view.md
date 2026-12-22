@@ -66,6 +66,7 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 |---|---|
 | `protocol` | Wire format of the control protocol: message types, one function per handshake step, the signed authentication message, `ProtocolError`. Generic over `AsyncRead`/`AsyncWrite`. |
 | `datagram` | `encode`/`decode` of the UDP framing; limits for UDP client state. |
+| `client_table` | The UDP clients of a tunnel: forgets idle ones and, when full, the one silent for longest. |
 | `tcp_relay` | Forwards one TCP connection over one QUIC stream, used by both sides: opening byte, half-close, resets. `RelayError`. |
 | `config` | Config file structs, `load<T>()`, `ConfigError`, healthchecks fallback (`HEALTHCHECKS_URL`). |
 | `cli` | Command line arguments (shared by both binaries). |
