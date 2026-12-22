@@ -57,13 +57,13 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Configuration via TOML, CLI | Must | ✅ |
 | Usage documentation | Must | ✅ [User guide](../user/README.md) (installation, deployment, configuration reference, systemd, Docker), `--help` |
 | Monitoring via healthchecks | Should | ✅ healthchecks.io compatible |
-| Pre-built GNU/Linux binaries | Should | ✅ CI publishes binaries for every commit on `main` |
+| Pre-built GNU/Linux binaries | Should | ✅ CI publishes binaries for every version and every commit on `main` |
 | Resilience to network interruptions | Should | ⚠️ Partly: the proxy exits with an error and is restarted by its supervisor (systemd, Docker); no built-in reconnect (BUG-8) |
 | Low resource demand | Should | ✅ |
 | Performance comparable to rathole/frp | Should | ⚠️ Not yet measured systematically (#35) |
 | High test coverage | Should | ✅ Unit tests, in-process e2e tests, network-namespace and Docker e2e |
 | Run as systemd service | Should | ✅ [Guide](../user/systemd.md) with unit files |
-| Docker images | Could | ✅ Dockerfiles for both components |
+| Docker images | Could | ✅ Published on `ghcr.io` for every version |
 | Automatic deployment (Ansible) | Could | ✅ [Playbook](../user/ansible.md) for gateway and proxies |
 | Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state (SEC-4, SEC-6) |
 | Automatic TLS certificates, IDS/IPS | Could | ❌ Not planned for v1 |

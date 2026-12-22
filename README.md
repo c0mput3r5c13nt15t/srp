@@ -43,7 +43,7 @@ The documentation is also published as a website: **<https://c0mput3r5c13nt15t.g
 
 ## Status
 
-SRP is a university software-engineering project, heading towards version 1.0. Read the [limitations of version 1](docs/user/README.md#limitations-of-version-1) before you use it for anything important. Security issues: please report them privately (see [Contributing](CONTRIBUTING.md#security-issues)), not in a public issue.
+SRP is a university software-engineering project, now at version 1.0 (see the [changelog](CHANGELOG.md)). Read the [limitations of version 1](docs/user/README.md#limitations-of-version-1) before you use it for anything important. Security issues: please report them privately (see [Contributing](CONTRIBUTING.md#security-issues)), not in a public issue.
 
 ## Related projects
 

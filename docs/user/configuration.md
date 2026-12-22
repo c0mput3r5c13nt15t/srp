@@ -145,6 +145,7 @@ srp_proxy   -c <CONFIG_FILE> [-q | -v | -d]
 | `-v`, `--verbose` | Also print informational messages (recommended for services) |
 | `-d`, `--debug` | Also print debug messages |
 | `-h`, `--help` | Show help |
+| `-V`, `--version` | Show the version |
 
 `-q`, `-v` and `-d` are mutually exclusive.
 

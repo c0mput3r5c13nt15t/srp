@@ -419,7 +419,7 @@ checksum = "92773504d58c093f6de2459af4af33faa518c13451eb8f2b5698ed3d36e7c813"
 
 [[package]]
 name = "e2e_tests"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "ed25519-dalek",
@@ -1605,7 +1605,7 @@ dependencies = [
 
 [[package]]
 name = "shared"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "bytes",
  "clap",
@@ -1699,7 +1699,7 @@ dependencies = [
 
 [[package]]
 name = "srp_gateway"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "ed25519-dalek",
@@ -1716,7 +1716,7 @@ dependencies = [
 
 [[package]]
 name = "srp_proxy"
-version = "0.1.0"
+version = "1.0.0"
 dependencies = [
  "anyhow",
  "bytes",

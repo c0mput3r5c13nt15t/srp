@@ -22,7 +22,7 @@ use srp_gateway::Gateway;
 
 #[tokio::main]
 async fn main() -> Result<()> {
-    let args = Args::parse_args();
+    let args = Args::parse_args("srp_gateway");
     let config: config::GatewayConfig = config::load(&args.config)?;
     logging::init_from(&args, config.logging.as_ref())?;
 

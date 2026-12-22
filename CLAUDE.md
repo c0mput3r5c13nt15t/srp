@@ -77,7 +77,7 @@ cargo run -p srp_proxy   -- -c examples/tcp/proxy.toml -v
 
 If `cargo` is not found, it is in `~/.cargo/bin`.
 
-CLI flags (both binaries): `-c/--config <file>` (required), `-q` quiet, `-v` verbose (info), `-d` debug. These three are mutually exclusive.
+CLI flags (both binaries): `-c/--config <file>` (required), `-q` quiet, `-v` verbose (info), `-d` debug, `-V`/`--version`. The log flags are mutually exclusive.
 
 Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D warnings` and `cargo test --workspace` must pass; when you change dependencies, also `cargo deny check` and `cargo machete`. CI additionally checks rustdoc, shell scripts (`shellcheck`), the MSRV build and the PR naming (`.github/scripts/check-pr-formalities.sh`). For changes to networking or the protocol, also run the real binaries with the `examples/` configs (see [docs/benchmark.md](docs/benchmark.md) for `iperf3`).
 
@@ -124,7 +124,7 @@ See [arc42 ch. 11](docs/arc42/11_technical_risks.md). Each item there has an ID 
 
 ## Git and PR workflow
 
-- Never commit or push directly to `main`. CI publishes a prerelease on every push to `main`.
+- Never commit or push directly to `main`. CI publishes a prerelease on every push to `main`. Pushing a tag `v*` publishes a release (see CONTRIBUTING.md): only maintainers do that.
 - Branch names follow `<issue-number>-<type>-<short-slug>`, for example `6-feature-integration-of-monitoring-tools`.
 - PR titles usually start with `[PR] ...`. Reference the issue (`Closes #N`).
 - Keep PRs focused. CI (fmt + clippy, `cargo test --workspace --release --locked`, then a build) must pass. Include arc42 updates in the same PR as the code change.

@@ -4,15 +4,19 @@ SRP consists of two binaries: `srp_gateway` for the public server and `srp_proxy
 
 ## Option 1: prebuilt binaries
 
-Every commit on `main` produces a prerelease on the [GitHub releases page](https://github.com/c0mput3r5c13nt15t/srp/releases). Download `srp_gateway` and/or `srp_proxy` and install them:
+Download `srp-x86_64-linux.tar.gz` and `SHA256SUMS` of the latest version from the [GitHub releases page](https://github.com/c0mput3r5c13nt15t/srp/releases/latest), check the download and install what you need:
 
 ```bash
+sha256sum -c SHA256SUMS
+tar -xzf srp-x86_64-linux.tar.gz
 sudo install -m 0755 srp_gateway /usr/local/bin/   # on the gateway host
 sudo install -m 0755 srp_proxy   /usr/local/bin/   # on the proxy host
-srp_gateway --help
+srp_gateway --version
 ```
 
-The binaries are built on the current Ubuntu LTS (`ubuntu-latest` on GitHub Actions) and need a glibc at least as new as the one there. If `srp_gateway --help` fails with a message like `GLIBC_2.39 not found`, build from source or use Docker.
+The binaries need glibc 2.36 or newer, for example Debian 12 or Ubuntu 24.04. If you see a message like `GLIBC_2.36 not found`, build from source or use Docker.
+
+Use the same version on the gateway and all proxies. Every commit on `main` also produces a prerelease (`main-<commit>`) for testing.
 
 ## Option 2: build from source
 
