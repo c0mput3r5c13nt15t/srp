@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[proxy]
+name = "{{ item.name }}"
+gateway_addr = "{{ srp_gateway_addr }}"
+gateway_port = {{ hostvars[groups['srp_gateway'][0]].srp_gateway_bind_port | default(7000) }}
+gateway_pubkey = "keys/gateway.pub.pem"
+app_addr = "{{ item.app_addr | default('127.0.0.1') }}"
+app_port = {{ item.app_port }}
+expose_addr = "{{ item.expose_addr | default('0.0.0.0') }}"
+expose_port = {{ item.expose_port }}
+protocol = "{{ item.protocol }}"
+private_key = "keys/{{ item.name }}.pem"

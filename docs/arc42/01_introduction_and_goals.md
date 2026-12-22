@@ -41,6 +41,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 #### Could have
 + Resilience to (D)DOS-Attacks
 + Offer docker images
++ Automatic deployment, e.g. with Ansible
 #### Won't have
 + Fancy UI
 
@@ -63,6 +64,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 | High test coverage | Should | ✅ Unit tests, in-process e2e tests, network-namespace and Docker e2e |
 | Run as systemd service | Should | ✅ [Guide](../user/systemd.md) with unit files |
 | Docker images | Could | ✅ Dockerfiles for both components |
+| Automatic deployment (Ansible) | Could | ✅ [Playbook](../user/ansible.md) for gateway and proxies |
 | Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state (SEC-4, SEC-6) |
 | Automatic TLS certificates, IDS/IPS | Could | ❌ Not planned for v1 |
 

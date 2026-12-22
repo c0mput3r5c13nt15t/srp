@@ -1,0 +1,15 @@
+# {{ ansible_managed }}
+[gateway]
+bind_addr = "{{ srp_gateway_bind_addr }}"
+bind_port = {{ srp_gateway_bind_port }}
+private_key = "keys/gateway.pem"
+
+[gateway.pubkeys]
+{% for proxy in srp_gateway_proxies %}
+"{{ proxy.name }}" = "keys/{{ proxy.name }}.pub.pem"
+{% endfor %}
+
+[gateway.allowed_ports]
+{% for proxy in srp_gateway_proxies %}
+"{{ proxy.name }}" = [{{ proxy.port }}]
+{% endfor %}

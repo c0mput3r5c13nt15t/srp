@@ -24,6 +24,7 @@ Each proxy exposes **one** port, for TCP or UDP. To expose several services, run
 | [Authentication and keys](authentication.md) | Generate, install and rotate the proxy keys |
 | [Running with systemd](systemd.md) | Unit files, restarts, logs |
 | [Running with Docker](docker.md) | Images and a Compose example |
+| [Deploying with Ansible](ansible.md) | Install gateway and proxies on several hosts automatically |
 
 ## Try it locally
 

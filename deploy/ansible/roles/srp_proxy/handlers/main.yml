@@ -1,0 +1,9 @@
+---
+- name: Restart all proxies
+  ansible.builtin.systemd:
+    name: srp_proxy@{{ item.name }}
+    daemon_reload: true
+    state: restarted
+  loop: "{{ srp_services }}"
+  loop_control:
+    label: "{{ item.name }}"

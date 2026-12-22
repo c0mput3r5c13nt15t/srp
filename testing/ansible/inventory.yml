@@ -1,0 +1,15 @@
+# Gateway and proxy on this machine, for testing/ansible/run.sh.
+srp:
+  vars:
+    ansible_connection: local
+  children:
+    srp_gateway:
+      hosts:
+        test_gateway:
+    srp_proxy:
+      hosts:
+        test_proxy:
+          srp_services:
+            - {name: web, app_port: 5201, expose_port: 80, protocol: tcp}
+      vars:
+        srp_gateway_addr: 127.0.0.1

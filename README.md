@@ -37,7 +37,7 @@ The documentation is also published as a website: **<https://c0mput3r5c13nt15t.g
 
 | | |
 |---|---|
-| [User guide](docs/user/README.md) | Installation, [configuration](docs/user/configuration.md), [keys](docs/user/authentication.md), [systemd](docs/user/systemd.md), [Docker](docs/user/docker.md) |
+| [User guide](docs/user/README.md) | Installation, [configuration](docs/user/configuration.md), [keys](docs/user/authentication.md), [systemd](docs/user/systemd.md), [Docker](docs/user/docker.md), [Ansible](docs/user/ansible.md) |
 | [Architecture (arc42)](docs/arc42/01_introduction_and_goals.md) | Goals, building blocks, runtime flows, decisions, [known risks](docs/arc42/11_technical_risks.md) |
 | [Contributing](CONTRIBUTING.md) | Development setup, tests, branch and commit conventions |
 

@@ -23,7 +23,7 @@ jobs:
         env:
           RUSTDOCFLAGS: -D warnings
       - name: Shell scripts
-        run: shellcheck testing/*.sh .github/scripts/*.sh
+        run: shellcheck testing/*.sh testing/ansible/*.sh .github/scripts/*.sh
 
   dependencies:
     name: Dependencies (advisories, licenses, unused)
@@ -72,9 +72,29 @@ jobs:
         # unprivileged user namespaces; locally the script runs without it.
         run: sudo testing/netns-e2e.sh target/debug
 
+  ansible:
+    name: Ansible Playbook (lint and installation)
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: Swatinem/rust-cache@v2
+      - name: Install Ansible
+        run: |
+          python3 -m venv "$RUNNER_TEMP/ansible"
+          "$RUNNER_TEMP/ansible/bin/pip" install 'ansible-core>=2.16' 'ansible-lint>=25'
+          echo "$RUNNER_TEMP/ansible/bin" >> "$GITHUB_PATH"
+      - name: Lint
+        run: ansible-lint --offline
+        working-directory: deploy/ansible
+      - name: Build
+        run: cargo build --release --locked
+      - name: Install gateway and proxy on this runner, check the tunnel
+        run: sudo env "PATH=$PATH" testing/ansible/run.sh
+
   build-debug:
     name: Build Debug Version
-    needs: [lint, dependencies, msrv, test, e2e-netns]
+    needs: [lint, dependencies, msrv, test, e2e-netns, ansible]
     runs-on: ubuntu-latest
     steps:
     - uses: actions/checkout@v4

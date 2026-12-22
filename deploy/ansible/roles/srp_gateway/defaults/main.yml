@@ -1,0 +1,3 @@
+---
+srp_gateway_bind_addr: 0.0.0.0
+srp_gateway_bind_port: 7000

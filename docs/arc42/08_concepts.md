@@ -41,6 +41,7 @@ Explicit TOML files, one per component (chapter 9, decision 4). Relative paths i
 | Unit tests | next to the code | protocol codec (over in-memory pipes), authentication incl. attack scenarios, config files, UDP client table, CLI |
 | In-process end-to-end | `e2e_tests/` | gateway, proxy and echo application on 127.0.0.1: TCP, UDP, rejections, timeouts, shutdown, limits |
 | Real binaries across networks | `testing/netns-e2e.sh` | three network namespaces with the Docker configs, in CI |
+| Automatic deployment | `testing/ansible/run.sh` | installs gateway and proxy with the Ansible playbook and real systemd, checks the tunnel on port 80 and that a second run changes nothing, in CI |
 | Docker | `testing/compose.yml` | the same topology with the Docker images |
 
 Known bugs are documented as tests marked `#[ignore = "<ID>"]` until they are fixed.

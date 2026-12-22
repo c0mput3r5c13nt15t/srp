@@ -1,0 +1,6 @@
+---
+- name: Restart srp_gateway
+  ansible.builtin.systemd:
+    name: srp_gateway
+    daemon_reload: true
+    state: restarted
