@@ -21,7 +21,7 @@
 //! application (arc42 chapter 5).
 
 use std::{
-    net::{IpAddr, Ipv4Addr, SocketAddr},
+    net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
 };
@@ -121,9 +121,8 @@ pub async fn run_proxy(
     options: ProxyOptions,
     shutdown: CancellationToken,
 ) -> Result<(), ProxyError> {
-    // TODO(BUG-1): binding to loopback only allows a gateway on localhost.
-    let mut endpoint = Endpoint::client(SocketAddr::new(IpAddr::V4(Ipv4Addr::LOCALHOST), 0))
-        .map_err(ProxyError::Bind)?;
+    let mut endpoint =
+        Endpoint::client(local_bind_addr(options.gateway)).map_err(ProxyError::Bind)?;
 
     // Installing fails if a provider is already installed (e.g. when several
     // proxies run in one process, as in tests). That is fine: keep it.
@@ -171,6 +170,19 @@ pub async fn run_proxy(
 
     endpoint.wait_idle().await;
     Ok(())
+}
+
+/// Local address for the proxy's QUIC socket: any interface, any port, in
+/// the gateway's address family.
+///
+/// Binding to `127.0.0.1` (as before) only works if the gateway is reachable
+/// over loopback; for any other gateway `sendmsg` fails with EINVAL (#49).
+fn local_bind_addr(gateway: SocketAddr) -> SocketAddr {
+    let ip = match gateway {
+        SocketAddr::V4(_) => IpAddr::V4(Ipv4Addr::UNSPECIFIED),
+        SocketAddr::V6(_) => IpAddr::V6(Ipv6Addr::UNSPECIFIED),
+    };
+    SocketAddr::new(ip, 0)
 }
 
 /// Authenticate to the gateway on the first control stream by signing its
@@ -222,4 +234,25 @@ async fn configure_gateway(
 #[allow(deprecated)]
 pub(crate) fn crypto_provider() -> rustls::crypto::CryptoProvider {
     rustls::crypto::ring::default_provider()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn binds_to_any_interface_in_the_gateways_address_family() {
+        assert_eq!(
+            local_bind_addr("172.25.0.2:7000".parse().unwrap()),
+            "0.0.0.0:0".parse().unwrap()
+        );
+        assert_eq!(
+            local_bind_addr("127.0.0.1:7000".parse().unwrap()),
+            "0.0.0.0:0".parse().unwrap()
+        );
+        assert_eq!(
+            local_bind_addr("[2001:db8::1]:7000".parse().unwrap()),
+            "[::]:0".parse().unwrap()
+        );
+    }
 }

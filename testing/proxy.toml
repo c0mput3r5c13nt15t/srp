@@ -1,5 +1,5 @@
 [proxy]
-name = "udp_proxy"
+name = "tcp_proxy"
 gateway_addr = "172.25.0.2"
 gateway_port = 7000
 app_addr = "172.26.0.4"
@@ -7,8 +7,4 @@ app_port = 80
 expose_addr = "0.0.0.0"
 expose_port = 8080
 protocol = "tcp"
-private_key = "./examples/keys/sample_privkey_udp.pem"
-
-[healthchecks]
-url = "https://<url>/<uuid>"
-interval = 60
+private_key = "./examples/keys/sample_privkey_tcp.pem"
