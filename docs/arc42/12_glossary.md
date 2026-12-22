@@ -10,7 +10,27 @@ The private-side component (`srp_proxy`) that connects to the gateway and forwar
 
 ## Client
 
+An external user or system that connects to a port exposed by the gateway, e.g. a web browser or a game client. Not to be confused with the proxy.
+
 ## Application
+
+The private service that is exposed through srp, e.g. a web server or a game server. It runs next to the proxy and needs no changes to be used with srp.
+
+## Exposed port
+
+The public TCP or UDP port the gateway opens on behalf of a proxy (`expose_addr`/`expose_port` in the proxy config).
+
+## Proxy name
+
+The name a proxy authenticates with. The gateway maps it to the proxy's public key in `[gateway.pubkeys]`.
+
+## Nonce
+
+A random 32-byte challenge the gateway sends to a proxy during authentication. The proxy proves its identity by signing it.
+
+## Channel binding
+
+A value both sides derive from their TLS session. The proxy signs it together with the nonce, so a signature is only valid within one connection.
 
 ## Reverse proxy
 

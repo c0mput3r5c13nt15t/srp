@@ -1,0 +1,8 @@
+[gateway]
+# Inside the container: listen on all interfaces.
+bind_addr = "0.0.0.0"
+bind_port = 7000
+
+# Proxy name = public key, relative to /app in the container.
+[gateway.pubkeys]
+"web" = "keys/web.pub.pem"

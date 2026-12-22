@@ -1,0 +1,54 @@
+# systemd unit for the SRP gateway. See docs/user/systemd.md.
+#
+# Install: copy to /etc/systemd/system/, put the config in
+# /etc/srp/gateway.toml, then `systemctl enable --now srp_gateway`.
+
+[Unit]
+Description=SRP gateway (Secure Reverse Proxy)
+Documentation=https://github.com/c0mput3r5c13nt15t/srp
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+Type=exec
+User=srp
+Group=srp
+# Relative paths in the config (keys, log file) are resolved from here.
+WorkingDirectory=/etc/srp
+ExecStart=/usr/local/bin/srp_gateway --config /etc/srp/gateway.toml --verbose
+Restart=on-failure
+RestartSec=5s
+# Optional, e.g. HEALTHCHECKS_URL=https://hc-ping.com/<uuid>
+EnvironmentFile=-/etc/srp/gateway.env
+
+# Exposed ports below 1024 (e.g. 80, 443) need this capability.
+AmbientCapabilities=CAP_NET_BIND_SERVICE
+CapabilityBoundingSet=CAP_NET_BIND_SERVICE
+# For a [logging] log_file, use a path below /var/log/srp.
+LogsDirectory=srp
+
+# Hardening
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+PrivateDevices=yes
+ProtectKernelTunables=yes
+ProtectKernelModules=yes
+ProtectKernelLogs=yes
+ProtectControlGroups=yes
+ProtectClock=yes
+ProtectHostname=yes
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=yes
+RestrictRealtime=yes
+RestrictSUIDSGID=yes
+LockPersonality=yes
+MemoryDenyWriteExecute=yes
+SystemCallArchitectures=native
+SystemCallFilter=@system-service
+SystemCallFilter=~@privileged @resources
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

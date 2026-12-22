@@ -6,6 +6,17 @@ Priority: **P0** = fix immediately, **P1** = fix before the next release, **P2**
 
 Status: *open* unless stated otherwise. When you fix an item, remove it or mark it done and link the PR.
 
+## 11.0 Open for v1.0 (summary)
+
+Everything not listed here is fixed. Known limitations of the v1 release candidate:
+
+- **SEC-2 (partly fixed):** the proxy does not verify the gateway's identity; a fake gateway can receive the proxy's connection. Relaying a proxy's login to the real gateway is no longer possible.
+- **SEC-4 / SEC-5:** no limit on concurrent unauthenticated connections; any authenticated proxy may expose any port.
+- **BUG-7:** UDP datagrams larger than about 1,200 bytes cannot be forwarded.
+- **BUG-8:** no built-in reconnect; restarts are left to systemd or Docker.
+- **TD-6:** IPv4 addresses only; Docker service names cannot be used as `app_addr`.
+- Performance tuning (PERF-1 flow-control windows, PERF-4, PERF-5) and TD-9 (ring vs. aws-lc-rs).
+
 ## 11.1 Security risks
 
 | ID | Prio | Risk | Location | Suggested measure |
@@ -30,14 +41,16 @@ Status: *open* unless stated otherwise. When you fix an item, remove it or mark 
 | BUG-5 | P2 | **Fixed.** **Shutdown can hang.** Tasks waiting in `authenticate_proxy`/`receive_configuration_from_proxy` do not listen for the shutdown token, so on Ctrl+C `run_gateway` waits for them until the peer acts. | `srp_gateway/src/main.rs:191-273` | `endpoint.close()` on shutdown, and/or `select!` on the token inside the handshake. |
 | BUG-6 | P2 | **Fixed.** A single malformed datagram (`parse_quic_data` error) ends the *entire* UDP tunnel, on both sides. | `srp_gateway/src/proxy_udp.rs:106-108`, `srp_proxy/src/proxy_udp.rs` | Log and drop the datagram (`continue`). |
 | BUG-7 | P2 | **Mitigated:** logged once per tunnel, tunnel keeps working (e2e test). The size limit itself remains. UDP datagrams larger than the QUIC datagram MTU (about 1200 to 1450 bytes) are silently dropped (`send_datagram` → `TooLarge`). The receive buffer allows 65,507 bytes. | `*/proxy_udp.rs` | Document the limit and log it at `warn` once per client. Long term: fall back to streams or fragment. |
-| BUG-8 | P2 | The proxy does not reconnect: if the tunnel drops, `srp_proxy` exits, partly with status 0. This conflicts with the "resilience to network interruptions" requirement (ch. 1). | `srp_proxy/src/proxy_tcp.rs`, `srp_proxy/src/main.rs` | Reconnect loop with exponential backoff. Exit code ≠ 0 for unexpected disconnects. |
+| BUG-8 | P2 | **Partly fixed:** the proxy exits with an error when the tunnel is lost, and the deployment guides configure restarts (chapter 9, decision 8). No built-in reconnect in v1. The proxy does not reconnect: if the tunnel drops, `srp_proxy` exits, partly with status 0. This conflicts with the "resilience to network interruptions" requirement (ch. 1). | `srp_proxy/src/proxy_tcp.rs`, `srp_proxy/src/main.rs` | Reconnect loop with exponential backoff. Exit code ≠ 0 for unexpected disconnects. |
 | BUG-9 | P2 | **Fixed** (conflicts, help text). `--version` (#60) is a feature and remains open. Conflicting log flags (`-q -v`) only print an error and then continue at `WARN`. The help text for `-v` is `" "`. There is no `--version` (#60). | `shared/src/lib.rs`, `*/main.rs` | `clap` `ArgGroup`/`conflicts_with`, `#[command(version)]`. |
 | BUG-10 | P3 | **Fixed.** `install_default()` on the crypto provider panics if it is called a second time, for example in tests that start several proxies in one process. | `srp_proxy/src/main.rs:126-128` | `let _ = …install_default();`, or pass the provider explicitly. |
 | BUG-11 | P3 | **Fixed** (CI). CI uploads `target/release/srp_gateway` in the *debug* build job, where that file does not exist. | `.github/workflows/rust.yml:33` | Fix the path to `target/debug/srp_gateway`. |
-| BUG-12 | P3 | Relative paths in the config (for example `pubkeys`, `private_key`) are resolved against the *working directory*, not the directory of the config file. | `shared/src/config.rs` | Resolve them relative to the config file. |
+| BUG-12 | P3 | **Documented for v1:** paths are resolved against the working directory (user guide). Changing this would break existing setups. Relative paths in the config (for example `pubkeys`, `private_key`) are resolved against the *working directory*, not the directory of the config file. | `shared/src/config.rs` | Resolve them relative to the config file. |
 | BUG-13 | P2 | **Fixed** (test enabled). **Rejection reasons don't reach the proxy.** After sending a negative `GatewayConfigResponse` (config rejected, and presumably authentication failed too), the gateway task ends and drops the connection right away. The proxy then only sees `connection lost: closed by peer`, not the reason (for example "port already taken"). Found by the e2e test `config_rejection_reason_reaches_the_proxy` (ignored until fixed). | `srp_gateway/src/lib.rs` (`receive_configuration_from_proxy`, `authenticate_proxy`) | Wait until the stream is acknowledged (`SendStream::stopped()`), then `connection.close(code, reason)` with an application error code. |
 | BUG-14 | P2 | ~~The `HEALTHCHECKS_URL` fallback from #59 (`resolve_healthchecks`) was never called. The env variable was ignored and URLs were not trimmed.~~ **Fixed**: `shared::service::run` resolves it for both binaries. | `shared/src/config.rs`, `shared/src/service.rs` | – |
 | BUG-15 | P2 | **Fixed.** Finished per-connection TCP tasks were only removed from the `JoinSet` when the tunnel closed, so a long-running tunnel kept the result of every client connection it ever had (memory leak). | `*/forward_tcp.rs` | Reap finished tasks in the `select!` loop. |
+| BUG-16 | P2 | **Fixed.** **SIGTERM kills the process without a clean shutdown.** Only Ctrl+C (SIGINT) was handled, but `systemctl stop` and `docker stop` send SIGTERM. The process died without closing the tunnel (proxies only noticed it through the idle timeout) and without the final healthchecks ping. | `shared/src/service.rs` | Treat SIGTERM like SIGINT (`shutdown_signal`). |
+| BUG-17 | P2 | **Fixed** (e2e test `proxy_shutdown_is_not_blocked_while_connecting`). **The proxy ignores a shutdown while it sets up the tunnel.** Connecting, authentication and the config request did not watch the shutdown token. With an unreachable gateway, SIGINT/SIGTERM only took effect after the QUIC timeout (30 s); `docker stop` killed the proxy with SIGKILL after 10 s. | `srp_proxy/src/lib.rs` (`run_proxy`) | Run the setup inside `select!` with the shutdown token. |
 
 ## 11.3 Performance
 

@@ -1,121 +1,44 @@
 # Cross-cutting Concepts
 
-<div class="sidebar">
+## 8.1 Security: authentication and trust boundary
 
-<div class="title">
+- **Proxy authentication** is a challenge-response with Ed25519 keys. Each proxy has its own key pair. The gateway only knows the public keys (`[gateway.pubkeys]`), which it loads once at startup.
+- The proxy signs `context ‖ nonce ‖ channel binding`. The channel binding is derived from the TLS session of the QUIC connection (TLS exporter), so a signature cannot be relayed into another session (chapter 9, decision 7).
+- **No information leaks:** a proxy that fails to authenticate only learns *that* it failed. Unknown names and wrong signatures get the same answer and take the same time (a random placeholder key is verified for unknown names). Signatures are checked with `verify_strict`, which rejects weak keys.
+- **Limits against abuse:** the handshake must finish within 10 s. UDP client state is limited to 4,096 clients per tunnel with a 120 s idle timeout. Control messages are limited to 64 KiB.
+- **Known gap:** the proxy does not verify the gateway's certificate yet (chapter 11, SEC-2).
 
-</div>
+## 8.2 Transparency
 
-<div class="formalpara">
+The gateway never looks into application traffic. TCP bytes and UDP payloads are forwarded unchanged; TLS between client and application is end-to-end. The only framing is the 8-byte client id in front of each UDP datagram inside the tunnel.
 
-<div class="title">
+## 8.3 Error handling
 
-Content
+- Libraries return typed errors (`thiserror` enums per module: `ProtocolError`, `ConfigError`, `GatewayError`, `AuthError`, `KeyError`, `ProxyError`). The binaries report them with the full chain of causes and exit with a non-zero status.
+- Configuration errors (missing file, invalid TOML, unreadable or invalid keys) are detected **at startup**, not on the first connection.
+- Errors of a single client connection or datagram never end a tunnel; errors of a single proxy session never stop the gateway.
 
-</div>
+## 8.4 Lifecycle and shutdown
 
-This section describes crosscutting concepts (practices, patterns,
-regulations or solution ideas). Such concepts are often related to
-multiple building blocks. They may include many different topics, such
-as the topics shown in the following diagram:
+- Both binaries run through `shared::service::run`: SIGINT (Ctrl+C) or SIGTERM (`systemctl stop`, `docker stop`) cancels a `CancellationToken`, which every loop checks in its `tokio::select!`. Child tasks live in `JoinSet`s, which are reaped while running and drained on shutdown.
+- The proxy exits with an **error** when it loses the tunnel and with success only when it is stopped on purpose. Reconnecting is left to the supervisor (systemd `Restart=on-failure`, Docker `restart: unless-stopped`).
 
-</div>
+## 8.5 Logging and monitoring
 
-<figure>
-<img src="images/08-concepts-EN.drawio.png"
-alt="Possible topics for crosscutting concepts" />
-</figure>
+- Logging with the `log` facade and `fern`: stdout (level via `-q`/`-v`/`-d`, default `WARN`) and optionally a file (`[logging]`).
+- Healthchecks.io-compatible monitoring: a heartbeat at a fixed interval, and a final `log` or `fail` ping on exit. The ping URL is a secret and is never logged.
 
-<div class="formalpara">
+## 8.6 Configuration
 
-<div class="title">
+Explicit TOML files, one per component (chapter 9, decision 4). Relative paths in the config are resolved against the **working directory** of the process. The user guide documents every option: [configuration reference](../user/configuration.md).
 
-Motivation
+## 8.7 Testing
 
-</div>
+| Level | Where | What |
+|---|---|---|
+| Unit tests | next to the code | protocol codec (over in-memory pipes), authentication incl. attack scenarios, config files, UDP client table, CLI |
+| In-process end-to-end | `e2e_tests/` | gateway, proxy and echo application on 127.0.0.1: TCP, UDP, rejections, timeouts, shutdown, limits |
+| Real binaries across networks | `testing/netns-e2e.sh` | three network namespaces with the Docker configs, in CI |
+| Docker | `testing/compose.yml` | the same topology with the Docker images |
 
-Concepts form the basis for *conceptual integrity* (consistency,
-homogeneity) of the architecture. Thus, they are an important
-contribution to achieve inner qualities of your system.
-
-</div>
-
-This is the place in the template that we provided for a cohesive
-specification of such concepts.
-
-Many of these concepts relate to or influence several of your building
-blocks.
-
-<div class="formalpara">
-
-<div class="title">
-
-Form
-
-</div>
-
-The form can be varied:
-
-</div>
-
-- concept papers with any kind of structure
-
-- example implementations,especially for technical concepts
-
-- cross-cutting model excerpts or scenarios using notations of the
-  architecture views
-
-<div class="formalpara">
-
-<div class="title">
-
-Structure
-
-</div>
-
-Pick **only** the most-needed topics for your system and assign each a
-level-2 heading in this section (e.g. 8.1, 8.2 etc).
-
-</div>
-
-DO NOT ATTEMPT to cover all of the topics of the aforementioned diagram.
-
-<div class="formalpara">
-
-<div class="title">
-
-Further Information
-
-</div>
-
-Some topics within systems often concern multiple building blocks,
-hardware elements or development processes. It might be easier to
-communicate or document such *cross-cutting* topics at a central
-location, instead of repeating them in the description of the concerned
-building blocks, hardware elements or development processes.
-
-</div>
-
-Certain concepts might concern **all** elements of a system, others
-might only be relevant for a few. In the diagram above, logging concerns
-all three components, whereas security is relevant only for two
-components.
-
-See [Concepts](https://docs.arc42.org/section-8/) in the arc42
-documentation.
-
-</div>
-
-## *\<Concept 1\>*
-
-*\<explanation\>*
-
-## *\<Concept 2\>*
-
-*\<explanation\>*
-
-…​
-
-## *\<Concept n\>*
-
-*\<explanation\>*
+Known bugs are documented as tests marked `#[ignore = "<ID>"]` until they are fixed.

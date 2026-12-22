@@ -295,6 +295,30 @@ async fn shutdown_is_not_blocked_by_a_pending_handshake() {
 }
 
 #[tokio::test]
+async fn proxy_shutdown_is_not_blocked_while_connecting() {
+    // A UDP socket that never answers: the proxy waits for the QUIC
+    // handshake, which only times out after 30 s. SIGINT/SIGTERM in that
+    // phase used to be ignored until then (BUG-17).
+    let silent_gateway = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+    let app: SocketAddr = "127.0.0.1:9".parse().unwrap();
+    let spec = ProxySpec::new(SampleKey::Tcp, Protocol::Tcp, app);
+    let shutdown = CancellationToken::new();
+    let proxy = spawn_proxy(
+        silent_gateway.local_addr().unwrap(),
+        &spec,
+        shutdown.clone(),
+    );
+    tokio::time::sleep(std::time::Duration::from_millis(200)).await;
+
+    shutdown.cancel();
+    tokio::time::timeout(std::time::Duration::from_secs(3), proxy)
+        .await
+        .expect("proxy shutdown waited for the connection attempt")
+        .expect("proxy task panicked")
+        .expect("proxy returned an error");
+}
+
+#[tokio::test]
 async fn tcp_more_than_100_simultaneous_connections() {
     // quinn's default limit of 100 concurrent streams used to stall the
     // 101st client (PERF-1).

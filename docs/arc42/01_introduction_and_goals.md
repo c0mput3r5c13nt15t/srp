@@ -1,9 +1,8 @@
 # Introduction and Goals
 Expose self-hosted apps from your home network to the internet via an external gateway server (hosted on a VPS).
 
-+ Expose anything from a basic HTTP(S) endpoint to a game severs using UDP
-+ Fully transparent gateway server -> TLS connections only terminate at the agents
-+ TLS connections only terminate at proxies
++ Expose anything from a basic HTTP(S) endpoint to a game server using UDP
++ Fully transparent gateway server: TLS connections of clients only terminate at the application behind the proxy
 + Easy configuration and deployment
 + Minimal resources required by relay server
 + Monitor service health
@@ -46,16 +45,36 @@ Expose self-hosted apps from your home network to the internet via an external g
 + Fancy UI
 
 
+## Status of the requirements (v1.0 release candidate)
+
+| Requirement | Priority | Status |
+|---|---|---|
+| Proxy TCP connections (incl. HTTP/HTTPS, end-to-end TLS) | Must | ✅ |
+| Proxy UDP connections | Must | ✅ (datagrams up to the QUIC datagram size, about 1,200 bytes, see BUG-7) |
+| Secure authentication of proxies to the gateway | Must | ✅ Ed25519 challenge-response bound to the TLS session. The proxy does not yet verify the gateway (SEC-2) |
+| Configurable logging | Must | ✅ stdout + optional log file |
+| Configuration via TOML, CLI | Must | ✅ |
+| Usage documentation | Must | ✅ [User guide](../user/README.md) (installation, deployment, configuration reference, systemd, Docker), `--help` |
+| Monitoring via healthchecks | Should | ✅ healthchecks.io compatible |
+| Pre-built GNU/Linux binaries | Should | ✅ CI publishes binaries for every commit on `main` |
+| Resilience to network interruptions | Should | ⚠️ Partly: the proxy exits with an error and is restarted by its supervisor (systemd, Docker); no built-in reconnect (BUG-8) |
+| Low resource demand | Should | ✅ |
+| Performance comparable to rathole/frp | Should | ⚠️ Not yet measured systematically (#35) |
+| High test coverage | Should | ✅ Unit tests, in-process e2e tests, network-namespace and Docker e2e |
+| Run as systemd service | Should | ✅ [Guide](../user/systemd.md) with unit files |
+| Docker images | Could | ✅ Dockerfiles for both components |
+| Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, bounded UDP state (SEC-4, SEC-6) |
+| Automatic TLS certificates, IDS/IPS | Could | ❌ Not planned for v1 |
+
 ## Quality Goals
-+ Security
-+ Reliability
-+ Performance
 
-TODO:
+Ordered by priority. Resolve conflicts between them in this order. Chapter 10 has more scenarios.
 
-A table with quality goals and concrete scenarios, ordered by priorities
-
-
+| Priority | Quality goal | Scenario |
+|---|---|---|
+| 1 | **Security** | An attacker on the internet who knows the gateway's address and any proxy name, but has no private key, cannot make the gateway expose a port. They also cannot tell which proxy names exist. |
+| 2 | **Reliability** | If the connection between proxy and gateway breaks, the proxy exits with an error and its supervisor restarts it. The tunnel is usable again within seconds after the network is back. A misbehaving client does not affect other clients or the tunnel. |
+| 3 | **Performance** | Forwarding through the tunnel adds little latency and supports hundreds of simultaneous TCP connections per tunnel, with modest CPU and memory use on a small VPS. |
 
 ## Stakeholders
 + Product Owners/Developers - Deliver a working product according to specified requirements, good grade  

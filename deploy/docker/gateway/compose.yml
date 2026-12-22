@@ -1,0 +1,23 @@
+# SRP gateway on the public server. See docs/user/docker.md.
+#
+#   1. Put the proxies' public keys in ./keys/ and list them in gateway.toml.
+#   2. Publish the tunnel port and every port your proxies expose (below).
+#   3. docker compose up -d --build
+
+services:
+  srp_gateway:
+    build:
+      context: ../../..
+      dockerfile: srp_gateway/Dockerfile
+    image: srp_gateway
+    restart: unless-stopped
+    volumes:
+      - ./gateway.toml:/app/gateway.toml:ro
+      - ./keys:/app/keys:ro
+    # environment:
+    #   HEALTHCHECKS_URL: https://hc-ping.com/<uuid>
+    ports:
+      # Tunnels from the proxies (QUIC, so UDP). Must match bind_port.
+      - "7000:7000/udp"
+      # One line per exposed port (expose_port/protocol of each proxy).
+      - "80:80/tcp"
