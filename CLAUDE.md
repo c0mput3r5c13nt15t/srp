@@ -89,6 +89,7 @@ Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D
 - Every config file in `examples/`, `testing/` and `deploy/` is parsed by a unit test in `shared/src/config.rs`. Add new example files there.
 - **Real binaries across networks**: `testing/netns-e2e.sh` runs gateway, proxies and applications in three network namespaces, using the Docker configs `testing/*.toml`. It checks TCP and UDP. It needs no Docker and no root (`cargo build` first). CI runs it in the job `e2e-netns`.
 - Docker setup with the same topology: `cd testing && docker compose up --build`, then `curl http://127.0.0.1:8080/`.
+- **Ansible playbook**: `testing/ansible/run.sh` installs both components on the machine it runs on (root, systemd). Use it only on a throwaway machine; CI runs it in the job `ansible`.
 
 ## Code map
 
@@ -98,7 +99,7 @@ See [arc42 ch. 5](docs/arc42/05_building_block_view.md) for the building blocks 
 `srp_proxy::{lib (run_proxy, ProxyOptions), gateway_verification, forward_tcp, forward_udp}`.
 Each `main.rs` only loads the config and calls `shared::service::run`.
 
-Other folders: `docs/arc42/` (architecture), `docs/user/` (user guide: installation, deployment, configuration, keys, systemd, Docker), `deploy/` (systemd units, Docker Compose files for real deployments), `examples/` (local example configs and sample keys), `testing/` (Docker and network-namespace test setups). `docs/` is published as a website with mdBook (`docs/book.toml`, `docs/SUMMARY.md`); add new pages to `SUMMARY.md`.
+Other folders: `docs/arc42/` (architecture), `docs/user/` (user guide: installation, deployment, configuration, keys, systemd, Docker), `deploy/` (systemd units, Docker Compose files, Ansible playbook for real deployments), `examples/` (local example configs and sample keys), `testing/` (Docker and network-namespace test setups). `docs/` is published as a website with mdBook (`docs/book.toml`, `docs/SUMMARY.md`); add new pages to `SUMMARY.md`.
 
 ## Wire protocol
 

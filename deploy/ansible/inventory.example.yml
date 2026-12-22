@@ -1,0 +1,24 @@
+# Copy to inventory.yml and adapt. See docs/user/ansible.md.
+srp:
+  children:
+    srp_gateway:
+      hosts:
+        vps:
+          ansible_host: 203.0.113.10
+      vars:
+        srp_gateway_bind_port: 7000
+
+    srp_proxy:
+      hosts:
+        homeserver:
+          ansible_host: 192.168.1.20
+          # One proxy per entry. Names must be unique across all proxy hosts.
+          srp_services:
+            - name: web
+              app_addr: 127.0.0.1
+              app_port: 8000
+              expose_port: 80
+              protocol: tcp
+      vars:
+        # The gateway's public IPv4 address, as seen from the proxy hosts.
+        srp_gateway_addr: 203.0.113.10

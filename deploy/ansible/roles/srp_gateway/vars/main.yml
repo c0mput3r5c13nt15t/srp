@@ -1,0 +1,14 @@
+---
+# All services of all proxy hosts: name, port and public key.
+srp_gateway_proxies: >-
+  {%- set proxies = [] -%}
+  {%- for host in groups['srp_proxy'] | default([]) -%}
+  {%- for service in hostvars[host].srp_services -%}
+  {%- set _ = proxies.append({
+        'name': service.name,
+        'port': service.expose_port,
+        'key': hostvars[host].srp_host_keys[service.name],
+      }) -%}
+  {%- endfor -%}
+  {%- endfor -%}
+  {{ proxies }}

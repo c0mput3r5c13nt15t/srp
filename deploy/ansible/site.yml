@@ -1,0 +1,21 @@
+---
+# Installs SRP with systemd: one gateway, any number of proxies.
+# See docs/user/ansible.md.
+
+- name: Prepare all SRP hosts and create their keys
+  hosts: srp_gateway:srp_proxy
+  become: true
+  roles:
+    - srp_host
+
+- name: Set up the gateway
+  hosts: srp_gateway
+  become: true
+  roles:
+    - srp_gateway
+
+- name: Set up the proxies
+  hosts: srp_proxy
+  become: true
+  roles:
+    - srp_proxy

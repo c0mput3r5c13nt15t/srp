@@ -1,0 +1,5 @@
+---
+# One key pair for the gateway, and one per proxy.
+srp_host_key_names: >-
+  {{ (['gateway'] if 'srp_gateway' in group_names else [])
+     + (srp_services | default([]) | map(attribute='name') | list) }}

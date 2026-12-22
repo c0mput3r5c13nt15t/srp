@@ -1,0 +1,61 @@
+---
+- name: Check the inventory
+  ansible.builtin.assert:
+    that:
+      - groups['srp_gateway'] | length == 1
+      - srp_host_all_names | unique | length == srp_host_all_names | length
+      - "'gateway' not in srp_host_all_names"
+    fail_msg: >-
+      The group srp_gateway must contain exactly one host, and the names in
+      srp_services must be unique across all hosts and not be "gateway".
+  vars:
+    srp_host_all_names: >-
+      {{ groups['srp_proxy'] | default([]) | map('extract', hostvars, 'srp_services')
+         | flatten | map(attribute='name') | list }}
+
+- name: Create the system user
+  ansible.builtin.user:
+    name: srp
+    system: true
+    create_home: false
+    shell: /usr/sbin/nologin
+
+- name: Create the config directories
+  ansible.builtin.file:
+    path: "{{ item }}"
+    state: directory
+    owner: root
+    group: srp
+    mode: "0750"
+  loop:
+    - /etc/srp
+    - /etc/srp/keys
+
+# The private keys are created here and never leave this host.
+- name: Create the private keys
+  ansible.builtin.command:
+    cmd: openssl genpkey -algorithm ed25519 -out /etc/srp/keys/{{ item }}.pem
+    creates: /etc/srp/keys/{{ item }}.pem
+  loop: "{{ srp_host_key_names }}"
+
+- name: Make the private keys readable for the service only
+  ansible.builtin.file:
+    path: /etc/srp/keys/{{ item }}.pem
+    owner: root
+    group: srp
+    mode: "0640"
+  loop: "{{ srp_host_key_names }}"
+
+- name: Read the public keys
+  ansible.builtin.command:
+    cmd: openssl pkey -in /etc/srp/keys/{{ item }}.pem -pubout
+  loop: "{{ srp_host_key_names }}"
+  register: srp_host_public_keys
+  changed_when: false
+  check_mode: false
+
+- name: Remember the public keys for the other hosts
+  ansible.builtin.set_fact:
+    srp_host_keys: >-
+      {{ dict(srp_host_public_keys.results | map(attribute='item')
+              | zip(srp_host_public_keys.results | map(attribute='stdout'))) }}

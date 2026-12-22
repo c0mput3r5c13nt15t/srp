@@ -1,0 +1,3 @@
+---
+# Directory on the control machine that contains the release binaries.
+srp_binary_dir: "{{ playbook_dir }}/../../target/release"

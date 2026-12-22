@@ -11,6 +11,7 @@
 - [Authentication and keys](user/authentication.md)
 - [Running with systemd](user/systemd.md)
 - [Running with Docker](user/docker.md)
+- [Deploying with Ansible](user/ansible.md)
 
 # Architecture (arc42)
 

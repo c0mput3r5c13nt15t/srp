@@ -1,0 +1,49 @@
+---
+- name: Install the binary
+  ansible.builtin.copy:
+    src: "{{ srp_binary_dir }}/srp_proxy"
+    dest: /usr/local/bin/srp_proxy
+    owner: root
+    group: root
+    mode: "0755"
+  notify: Restart all proxies
+
+- name: Install the systemd unit
+  ansible.builtin.copy:
+    src: "{{ playbook_dir }}/../systemd/srp_proxy@.service"
+    dest: /etc/systemd/system/srp_proxy@.service
+    owner: root
+    group: root
+    mode: "0644"
+  notify: Restart all proxies
+
+- name: Install the public key of the gateway
+  ansible.builtin.copy:
+    content: "{{ hostvars[groups['srp_gateway'][0]].srp_host_keys.gateway }}\n"
+    dest: /etc/srp/keys/gateway.pub.pem
+    owner: root
+    group: srp
+    mode: "0640"
+  notify: Restart all proxies
+
+- name: Write one config per service
+  ansible.builtin.template:
+    src: proxy.toml.j2
+    dest: /etc/srp/proxy-{{ item.name }}.toml
+    owner: root
+    group: srp
+    mode: "0640"
+  loop: "{{ srp_services }}"
+  loop_control:
+    label: "{{ item.name }}"
+  notify: Restart all proxies
+
+- name: Start one proxy per service
+  ansible.builtin.systemd:
+    name: srp_proxy@{{ item.name }}
+    daemon_reload: true
+    enabled: true
+    state: started
+  loop: "{{ srp_services }}"
+  loop_control:
+    label: "{{ item.name }}"

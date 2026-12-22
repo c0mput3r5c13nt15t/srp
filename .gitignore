@@ -7,3 +7,6 @@ CLAUDE.local.md
 
 # Keys for the Docker deployment examples: never commit real keys.
 deploy/docker/*/keys/
+
+# Ansible: your own inventory
+deploy/ansible/inventory.yml

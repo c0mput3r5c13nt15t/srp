@@ -1,6 +1,6 @@
 # Deployment guide
 
-This guide exposes a web application that runs at home, behind a router without port forwarding, on port 80 of a public server. It uses the systemd setup; with Docker, follow the same steps with the [Docker guide](docker.md).
+This guide exposes a web application that runs at home, behind a router without port forwarding, on port 80 of a public server. It uses the systemd setup; with Docker, follow the same steps with the [Docker guide](docker.md). To automate the steps, use the [Ansible playbook](ansible.md).
 
 | | Gateway host | Proxy host |
 |---|---|---|
