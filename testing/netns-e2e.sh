@@ -14,7 +14,7 @@
 #                                                                    .26.0.5 (UDP echo :5353)
 #
 # Checks TCP (HTTP via the tunnel) and UDP (echo via the tunnel), and that
-# that gateway and UDP proxy survive running out of file descriptors.
+# gateway and UDP proxy survive running out of file descriptors.
 #
 # Usage: testing/netns-e2e.sh [BIN_DIR]    (default: target/debug)
 # Needs: unshare, nsenter, prlimit (util-linux), ip (iproute2), python3.
