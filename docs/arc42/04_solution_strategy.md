@@ -24,7 +24,7 @@ This separation matches the typical self-hosting scenario where the service is b
 
 ### QUIC as transport
 
-The tunnel uses QUIC as the underlying channel between gateway and proxy. This provides encrypted communication and fits well with long-lived relay connections.
+The tunnel uses QUIC as the underlying channel between gateway and proxy. This provides encrypted communication, including mutual authentication of gateway and proxy, and fits well with long-lived relay connections.
 
 ### Support for both TCP and UDP
 
@@ -45,7 +45,7 @@ This keeps the architecture understandable and easy to debug.
 
 The design aims for self-hosted deployment with low operational overhead:
 
-- binary or containerized deployment
+- binary, containerized or automated (Ansible) deployment
 - config files instead of a platform abstraction
 - minimal infrastructure assumptions
 

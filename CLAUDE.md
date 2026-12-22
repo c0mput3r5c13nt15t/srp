@@ -79,7 +79,7 @@ If `cargo` is not found, it is in `~/.cargo/bin`.
 
 CLI flags (both binaries): `-c/--config <file>` (required), `-q` quiet, `-v` verbose (info), `-d` debug, `-V`/`--version`. The log flags are mutually exclusive.
 
-Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D warnings` and `cargo test --workspace` must pass; when you change dependencies, also `cargo deny check` and `cargo machete`. CI additionally checks rustdoc, shell scripts (`shellcheck`), the MSRV build and the PR naming (`.github/scripts/check-pr-formalities.sh`). For changes to networking or the protocol, also run the real binaries with the `examples/` configs (see [docs/benchmark.md](docs/benchmark.md) for `iperf3`).
+Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D warnings` and `cargo test --workspace` must pass; when you change dependencies, also `cargo deny check` and `cargo machete`. CI additionally checks rustdoc, shell scripts (`shellcheck`), the MSRV build and the PR naming (`.github/scripts/check-pr-formalities.sh`). For changes to networking or the protocol, also run the real binaries with the `examples/` configs (see [docs/benchmark.md](docs/benchmark.md) for `testing/benchmark.py`).
 
 ## Tests
 

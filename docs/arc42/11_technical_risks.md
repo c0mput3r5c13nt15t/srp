@@ -1,6 +1,6 @@
 # Risks and Technical Debts
 
-This chapter lists known risks and technical debts, ordered by priority within each category. It is based on a code review of `main` at commit `61ce3a5`. Line references point to that state of the code. The refactoring on branch `55-quality-refactoring` has moved code since then: `srp_*/src/main.rs` → `lib.rs`/`auth.rs`, `proxy_{tcp,udp}.rs` → `forward_{tcp,udp}.rs`, `configuration.rs` → `endpoint.rs`. Open items are marked in the code with `TODO(<ID>)`.
+This chapter lists known risks and technical debts, ordered by priority within each category. It started as a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0. File names and line numbers in the "Location" columns refer to that state unless the item was found later. Open items are marked in the code with `TODO(<ID>)`.
 
 Priority: **P0** = fix immediately, **P1** = fix before the next release, **P2** = should fix, **P3** = nice to have.
 
@@ -8,14 +8,14 @@ Status: *open* unless stated otherwise. When you fix an item, remove it or mark 
 
 ## 11.0 Open for v1.0 (summary)
 
-Everything not listed here is fixed. Known limitations of the v1 release candidate:
+Everything not listed here is fixed. Known limitations of version 1.0:
 
 - **SEC-4:** an attacker can still use up all slots for pending handshakes and so keep proxies from logging in during the attack. Established tunnels are not affected.
 - **SEC-5:** a proxy without an entry in `allowed_ports` may expose any port.
 - **BUG-7:** UDP datagrams larger than about 1,200 bytes cannot be forwarded.
 - **BUG-8:** no built-in reconnect; restarts are left to systemd or Docker.
 - **TD-6:** IPv4 addresses only; Docker service names cannot be used as `app_addr`.
-- Performance tuning (PERF-1 flow-control windows, PERF-4, PERF-5) and TD-9 (ring vs. aws-lc-rs).
+- Performance tuning (PERF-1 flow-control windows, PERF-4; see the [benchmark](../benchmark.md)) and TD-9 (ring vs. aws-lc-rs).
 
 ## 11.1 Security risks
 
@@ -64,13 +64,13 @@ Everything not listed here is fixed. Known limitations of the v1 release candida
 | PERF-2 | P2 | **Fixed** together with SEC-3. The pubkey is read from disk with blocking `std::fs` for every authentication, inside the async runtime. | `srp_gateway/src/main.rs:108-111` | See SEC-3 (load at startup). |
 | PERF-3 | P3 | **Partly fixed:** bounded channel, one copy less per answer. The UDP path allocates and copies twice per datagram (`to_vec` + `BytesMut`), and the proxy's channel is *unbounded* (memory grows if QUIC is slower than the application). | `srp_proxy/src/proxy_udp.rs:38, 84-123` | Bounded channel with `try_send` (drop on overload, which is acceptable for UDP). Send the `Bytes` directly. |
 | PERF-4 | P3 | `tokio::io::copy` uses 8 KiB buffers. | `*/proxy_tcp.rs` | `copy_bidirectional_with_sizes` or larger buffers, measured with a benchmark. |
-| PERF-5 | P3 | CI has no build cache and compiles in three jobs, and the Docker builds have no dependency caching. | `.github/workflows/rust.yml`, `*/Dockerfile` | `Swatinem/rust-cache`, `cargo-chef`. |
+| PERF-5 | P3 | **Partly fixed:** CI uses a build cache, and Docker builds keep the crate downloads and build results in a cache mount. CI has no build cache and compiles in three jobs, and the Docker builds have no dependency caching. | `.github/workflows/rust.yml`, `*/Dockerfile` | `Swatinem/rust-cache`, `cargo-chef`. |
 
 ## 11.4 Technical debt: structure, style, tests
 
 | ID | Prio | Debt | Suggested measure | Issue |
 |---|---|---|---|---|
-| TD-1 | P1 | **No tests.** *Partly fixed: unit tests in `shared` and `srp_gateway::auth`, in-process e2e tests in `e2e_tests/`. Real binaries across network namespaces: `testing/netns-e2e.sh` (CI job `e2e-netns`). Still missing: unit tests for the forwarding loops.* `cargo test` passes because there are 0 tests. The core logic lives in the binaries' `main.rs` and cannot be tested from outside. | Split each binary into `lib.rs` + a thin `main.rs`. Unit tests for codec, config and auth; in-process integration tests (gateway + proxy + echo application on `127.0.0.1`) for TCP and UDP; Docker compose smoke test. | #24 |
+| TD-1 | P1 | **No tests.** *Fixed: unit tests in `shared` and `srp_gateway::auth`, in-process e2e tests in `e2e_tests/`. Real binaries across network namespaces: `testing/netns-e2e.sh` (CI job `e2e-netns`). The forwarding loops are covered by the end-to-end tests.* `cargo test` passes because there are 0 tests. The core logic lives in the binaries' `main.rs` and cannot be tested from outside. | Split each binary into `lib.rs` + a thin `main.rs`. Unit tests for codec, config and auth; in-process integration tests (gateway + proxy + echo application on `127.0.0.1`) for TCP and UDP; Docker compose smoke test. | #24 |
 | TD-2 | P1 | **Fixed:** `shared::protocol`. **The handshake protocol is spread across both `main.rs` files and implemented twice.** It is coupled to `quinn` types, so it cannot be tested in isolation. | `shared::protocol` module: auth and config messages, written generically over `AsyncRead`/`AsyncWrite` and testable with `tokio::io::duplex`. | #55, #56 |
 | TD-3 | P1 | **Fixed:** `config::load`, `service::run`, `datagram::encode`. **Duplicated code (DRY).** `parse_gateway_config`/`parse_proxy_config` are identical. The bootstrap in `main()` (args, logging, healthchecks, Ctrl+C, heartbeat, final ping) is duplicated in both binaries. UDP framing is encoded in two places but decoded in `shared`. | Generic `load_config<T: DeserializeOwned>`, a shared `run_app` bootstrap, `encode_datagram` next to `parse_quic_data`. | #56 |
 | TD-4 | P1 | **Mostly fixed:** typed errors in all library APIs; the forwarding loops still use `anyhow` internally. **Untyped errors and panics.** Config errors (`expect`), logging init (`unwrap`), pubkey lookup (`as_str().unwrap()`), key file (`expect`). Errors are `anyhow!` strings throughout. | `thiserror` enums (`ConfigError`, `AuthError`, `ProtocolError`), with `anyhow` only at the top level of the binaries. | #57 |

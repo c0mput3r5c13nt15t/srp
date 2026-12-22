@@ -51,7 +51,7 @@ The project is designed for users who want to:
 ## Out of scope
 
 - application-specific routing logic
-- user management or authentication
+- user management and authentication of users (the application does that; chapter 9, decision 11)
 - multi-tenant cloud relay platform features
 - advanced service discovery
 - protocol translation

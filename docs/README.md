@@ -15,6 +15,7 @@ Client ──TCP/UDP──▶ Gateway ◀══QUIC tunnel══▶ Proxy ──
 - [Authentication and keys](user/authentication.md)
 - [Running with systemd](user/systemd.md)
 - [Running with Docker](user/docker.md)
+- [Deploying with Ansible](user/ansible.md)
 
 ## For developers
 
@@ -31,5 +32,5 @@ Client ──TCP/UDP──▶ Gateway ◀══QUIC tunnel══▶ Proxy ──
   10. [Quality requirements](arc42/10_quality_requirements.md)
   11. [Risks and technical debts](arc42/11_technical_risks.md)
   12. [Glossary](arc42/12_glossary.md)
-- [Benchmark](benchmark.md): measuring throughput with `iperf3`
+- [Benchmark](benchmark.md): throughput and latency compared with rathole and frp
 - Contributing: see `CONTRIBUTING.md` in the [repository](https://github.com/c0mput3r5c13nt15t/srp/blob/main/CONTRIBUTING.md)
