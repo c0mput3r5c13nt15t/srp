@@ -31,7 +31,7 @@ flowchart LR
 |---|---|---|
 | Control protocol (authentication, config request) | proxy ↔ gateway | `shared::protocol` |
 | UDP framing `[client id \| payload]` | proxy ↔ gateway | `shared::datagram` |
-| TCP forwarding: one bidirectional QUIC stream per client connection | proxy ↔ gateway | `forward_tcp.rs` in both binaries |
+| TCP forwarding: one bidirectional QUIC stream per client connection, starting with one opening byte | proxy ↔ gateway | `shared::tcp_relay` |
 | Config files (TOML) | operator → both | `shared::config`, examples in `examples/` |
 | Healthchecks pings (HTTP) | both → monitoring | `shared::healthchecks` |
 
@@ -66,6 +66,7 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 |---|---|
 | `protocol` | Wire format of the control protocol: message types, one function per handshake step, the signed authentication message, `ProtocolError`. Generic over `AsyncRead`/`AsyncWrite`. |
 | `datagram` | `encode`/`decode` of the UDP framing; limits for UDP client state. |
+| `tcp_relay` | Forwards one TCP connection over one QUIC stream, used by both sides: opening byte, half-close, resets. `RelayError`. |
 | `config` | Config file structs, `load<T>()`, `ConfigError`, healthchecks fallback (`HEALTHCHECKS_URL`). |
 | `cli` | Command line arguments (shared by both binaries). |
 | `logging` | Logging to stdout and, optionally, a file. |

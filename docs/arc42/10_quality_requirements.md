@@ -44,4 +44,7 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-10 | Performance | 150 simultaneous TCP connections through one tunnel → all served | e2e `tcp_more_than_100_simultaneous_connections` |
 | Q-11 | Transparency | A client half-closes its TCP connection → the application sees EOF and can still answer | e2e `tcp_half_close_reaches_the_application` |
 | Q-12 | Operability | Gateway, proxy and application in separate networks (Docker or namespaces) → HTTP and UDP work | `testing/netns-e2e.sh` (CI), `testing/compose.yml` |
+| Q-13 | Transparency | The application speaks first (SMTP, MySQL) → the client receives the greeting without sending anything | e2e `tcp_application_may_speak_first` |
+| Q-14 | Security (integrity) | One side resets its TCP connection → the other side sees a reset, not a complete transfer | e2e `tcp_reset_by_*` |
+| Q-15 | Reliability | Clients use up the gateway's file descriptors → no busy loop, service resumes when they leave | `testing/netns-e2e.sh` |
 

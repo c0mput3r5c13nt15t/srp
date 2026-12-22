@@ -200,6 +200,14 @@ impl Tunnel {
             Protocol::Tcp => spawn_tcp_echo().await,
             Protocol::Udp => spawn_udp_echo().await,
         };
+        Self::start_for(protocol, app).await
+    }
+
+    /// Like [`Tunnel::start`], but for the application at `app`.
+    ///
+    /// Opens one TCP connection to `app` through the tunnel to check that it
+    /// is ready. A UDP application must answer datagrams.
+    pub async fn start_for(protocol: Protocol, app: SocketAddr) -> Self {
         let key = match protocol {
             Protocol::Tcp => SampleKey::Tcp,
             Protocol::Udp => SampleKey::Udp,

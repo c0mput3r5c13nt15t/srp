@@ -13,10 +13,11 @@
 #   172.25.0.2                          .25.0.3    .26.0.3           .26.0.4 (HTTP :80)
 #                                                                    .26.0.5 (UDP echo :5353)
 #
-# Checks TCP (HTTP via the tunnel) and UDP (echo via the tunnel).
+# Checks TCP (HTTP via the tunnel) and UDP (echo via the tunnel), and that
+# the gateway survives running out of file descriptors.
 #
 # Usage: testing/netns-e2e.sh [BIN_DIR]    (default: target/debug)
-# Needs: unshare, nsenter, ip (iproute2), python3.
+# Needs: unshare, nsenter, prlimit (util-linux), ip (iproute2), python3.
 
 set -euo pipefail
 
@@ -95,7 +96,8 @@ cd "$REPO"
 
 step "starting gateway on 172.25.0.2:7000 (testing/gateway.toml)"
 "$BIN_DIR/srp_gateway" -c testing/gateway.toml -d > "$WORK/gateway.log" 2>&1 &
-PIDS+=($!)
+GATEWAY=$!
+PIDS+=("$GATEWAY")
 sleep 0.5
 
 step "starting proxies in their own namespace (testing/proxy.toml, testing/proxy-udp.toml)"
@@ -136,6 +138,32 @@ while True:
         if time.time() > deadline:
             raise SystemExit("UDP: no answer through the tunnel")
 assert data == b"ping through the tunnel", f"UDP: unexpected answer {data!r}"
+print("    ok")
+EOF
+
+step "file descriptors: the gateway neither spins nor stays broken (BUG-19)"
+prlimit --pid "$GATEWAY" --nofile=40:40
+python3 - "$WORK/gateway.log" <<'EOF'
+import socket, sys, time, urllib.request
+
+log = sys.argv[1]
+clients = [socket.create_connection(("172.25.0.2", 8080)) for _ in range(60)]
+time.sleep(3)
+errors = open(log).read().count("accept error")
+assert errors > 0, "the gateway did not run out of file descriptors"
+assert errors < 10, f"the gateway retries accept without a pause: {errors} errors in 3 s"
+
+for client in clients:
+    client.close()
+deadline = time.time() + 15
+while True:
+    try:
+        urllib.request.urlopen("http://172.25.0.2:8080/", timeout=2).read()
+        break
+    except OSError as e:
+        if time.time() > deadline:
+            raise SystemExit(f"the gateway did not recover: {e}")
+        time.sleep(0.2)
 print("    ok")
 EOF
 

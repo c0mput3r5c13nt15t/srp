@@ -22,9 +22,11 @@ For TCP services:
 
 1. the proxy connects to the gateway
 2. the gateway binds a public TCP listener
-3. traffic from the external client is forwarded to the proxy
-4. the proxy forwards it to the local application
-5. responses are returned along the same path
+3. for each client connection, the gateway opens a QUIC stream and sends one opening byte, so that the proxy learns about the client even if the application has to speak first
+4. the proxy connects to the local application
+5. data is forwarded in both directions until both have ended
+
+If one side ends its direction normally, the other side sees a normal end. If a connection is reset, or the proxy cannot reach the application, the other side sees a reset. A truncated transfer therefore never looks complete.
 
 This is suitable for typical web services and APIs.
 

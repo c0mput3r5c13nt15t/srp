@@ -21,9 +21,10 @@
 
 use anyhow::Result;
 use log::{debug, error, info};
-use quinn::{Connection, ConnectionError};
+use quinn::{Connection, ConnectionError, RecvStream, SendStream};
+use shared::tcp_relay;
 use std::net::SocketAddr;
-use tokio::{io::AsyncWriteExt, net::TcpStream, task::JoinSet};
+use tokio::{net::TcpStream, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
 /// Accept the streams the gateway opens (one per client connection) and
@@ -78,26 +79,18 @@ pub async fn forward_tcp(
     result
 }
 
-/// Connect one tunnelled stream to the application. Each direction is
-/// closed as soon as it ends, so half-closes are forwarded.
-async fn tunnel_stream(
-    mut send: quinn::SendStream,
-    mut recv: quinn::RecvStream,
-    app_addr: SocketAddr,
-) -> Result<()> {
-    let app = TcpStream::connect(app_addr).await?;
-    let (mut app_r, mut app_w) = app.into_split();
-
-    let tunnel_to_app = async {
-        tokio::io::copy(&mut recv, &mut app_w).await?;
-        app_w.shutdown().await?;
-        Ok::<_, anyhow::Error>(())
-    };
-    let app_to_tunnel = async {
-        tokio::io::copy(&mut app_r, &mut send).await?;
-        send.finish()?;
-        Ok::<_, anyhow::Error>(())
-    };
-    tokio::try_join!(tunnel_to_app, app_to_tunnel)?;
-    Ok(())
+/// Connect one tunnelled stream to the application.
+async fn tunnel_stream(send: SendStream, mut recv: RecvStream, app_addr: SocketAddr) -> Result<()> {
+    let app = async {
+        tcp_relay::expect_announcement(&mut recv).await?;
+        Ok::<_, anyhow::Error>(TcpStream::connect(app_addr).await?)
+    }
+    .await;
+    match app {
+        Ok(app) => Ok(tcp_relay::relay(app, send, recv).await?),
+        Err(e) => {
+            tcp_relay::abort_stream(send, recv);
+            Err(e)
+        }
+    }
 }

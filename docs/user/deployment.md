@@ -123,7 +123,7 @@ For each additional service, create a key pair, add the public key to `[gateway.
 | Proxy: `gateway rejected the config request` … `cannot expose 0.0.0.0:80/tcp: Address already in use` | Something else on the gateway host uses the port (e.g. a web server), or another proxy exposes it already. |
 | Proxy: `cannot expose …: Permission denied` | Ports below 1024 need `CAP_NET_BIND_SERVICE`; the systemd unit grants it. If you start the gateway by hand, use a port from 1024 up or `sudo setcap cap_net_bind_service=+ep /usr/local/bin/srp_gateway`. |
 | Gateway does not start: `cannot load proxy public keys` (`cannot read public key file …` or `invalid public key in …`) | A path in `[gateway.pubkeys]` is wrong or not readable for the `srp` user. Relative paths start from `/etc/srp`. |
-| Clients get a connection, but no answer | The proxy cannot reach the application. Check `app_addr`/`app_port` from the proxy host (`curl http://127.0.0.1:8000/`). |
+| Clients get a connection that is reset at once | The proxy cannot reach the application. Check `app_addr`/`app_port` from the proxy host (`curl http://127.0.0.1:8000/`). |
 | Large UDP packets are lost | Datagrams above about 1200 bytes do not fit through the tunnel (see [limitations](README.md#limitations-of-version-1)). The gateway and proxy logs show a warning. |
 
 Start both components with `--debug` (see [systemd: customise](systemd.md#customise)) for more detail.
