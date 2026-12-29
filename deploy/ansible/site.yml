@@ -19,3 +19,12 @@
   become: true
   roles:
     - srp_proxy
+
+- name: Set up the VPN
+  hosts: srp_proxy
+  become: true
+  tasks:
+    - name: Install a WireGuard server on hosts with VPN clients
+      ansible.builtin.include_role:
+        name: srp_wireguard
+      when: srp_wireguard_clients is defined

@@ -11,5 +11,8 @@ srp:
         test_proxy:
           srp_services:
             - {name: web, app_port: 5201, expose_port: 80, protocol: tcp}
+            - {name: vpn, app_port: 51820, expose_port: 51821, protocol: udp}
+          srp_wireguard_clients:
+            - {name: test, public_key: "{{ srp_test_vpn_key }}", address: 10.8.0.2}
       vars:
         srp_gateway_addr: 127.0.0.1

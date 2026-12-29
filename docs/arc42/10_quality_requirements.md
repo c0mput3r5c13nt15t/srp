@@ -38,7 +38,7 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-4 | Security | A peer connects and stays silent → disconnected after the handshake timeout | e2e `silent_peer_is_disconnected_after_the_handshake_timeout` |
 | Q-5 | Security | Datagrams from thousands of spoofed sources → memory bounded (4,096 clients, 120 s idle timeout) | unit tests of the UDP client table |
 | Q-6 | Reliability | The gateway goes away → the proxy exits with an error so its supervisor restarts it | e2e `*_proxy_fails_when_the_gateway_goes_away` |
-| Q-7 | Reliability | A client sends a datagram that is too large or a malformed frame arrives → dropped, tunnel keeps working | e2e `udp_oversized_datagram_does_not_break_the_tunnel` |
+| Q-7 | Reliability | A malformed datagram or fragment arrives through the tunnel → dropped, tunnel keeps working | unit tests of `shared::datagram` and `shared::fragmentation` |
 | Q-8 | Reliability | The requested port is taken → the proxy receives the reason and exits with an error | e2e `config_request_for_a_taken_*_port_is_rejected*` |
 | Q-9 | Reliability | Ctrl+C or SIGTERM while connections or handshakes are open → both components stop promptly and cleanly | e2e `shutdown_*` |
 | Q-10 | Performance | 150 simultaneous TCP connections through one tunnel → all served | e2e `tcp_more_than_100_simultaneous_connections` |
@@ -53,4 +53,8 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-19 | Operability | An administrator runs the Ansible playbook on fresh hosts → a working tunnel without manual steps; a second run changes nothing | `testing/ansible/run.sh` (CI) |
 | Q-20 | Performance | One client downloads or uploads through the tunnel on a 4-core server → at least 1 Gbit/s, less than 1 ms added to a round trip | [`testing/benchmark.py`](../benchmark.md) (by hand) |
 | Q-21 | Security | Forged source addresses fill the UDP client table, or the proxy runs out of file descriptors → new clients are still served | Unit test `flood_of_addresses_does_not_lock_out_new_clients`; `testing/netns-e2e.sh` |
+| Q-22 | Transparency | A client sends UDP datagrams of up to 65,507 bytes → they arrive unchanged | e2e `udp_datagrams_larger_than_a_quic_packet_arrive` |
+| Q-23 | Security | A user transfers data through the VPN → the content is not readable on the gateway; a device with an unknown key gets no connection | `testing/wireguard-e2e.sh` (CI) |
+| Q-24 | Reliability | The path between proxy and gateway gets narrower during operation → VPN transfers continue without a restart | `testing/wireguard-e2e.sh` (CI) |
+| Q-25 | Security | Fragments are lost or never completed → at most 64 incomplete datagrams are kept, later ones still arrive | unit test `lost_fragments_do_not_use_up_memory_or_block_later_messages` |
 

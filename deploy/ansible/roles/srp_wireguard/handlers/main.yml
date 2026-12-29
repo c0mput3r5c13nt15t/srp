@@ -1,0 +1,5 @@
+---
+- name: Restart WireGuard
+  ansible.builtin.systemd:
+    name: wg-quick@srp0
+    state: restarted

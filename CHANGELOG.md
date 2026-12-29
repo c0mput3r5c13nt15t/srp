@@ -2,6 +2,13 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Gateway and proxy of the same version always work together.
 
+## 1.2.0 (unreleased)
+
+**Update gateway and proxies together:** older versions do not understand the fragments of large UDP datagrams.
+
+- UDP datagrams of any size are forwarded. Until now, those above about 1,400 bytes were dropped (BUG-7).
+- Guide, Ansible role and automatic test for [VPN access with WireGuard](docs/user/wireguard.md).
+
 ## 1.0.0
 
 First release.

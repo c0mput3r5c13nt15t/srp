@@ -21,6 +21,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 #### Could have
 + Automatic TLS certificates (letsencrypt certbot)
 + IDS/IPS integration
++ VPN access for users, with existing WireGuard clients
 #### Won't have
 + Client application
 + Authentication of users at the gateway (chapter 9, decision 11)
@@ -52,7 +53,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Requirement | Priority | Status |
 |---|---|---|
 | Proxy TCP connections (incl. HTTP/HTTPS, end-to-end TLS) | Must | ✅ |
-| Proxy UDP connections | Must | ✅ (datagrams up to the QUIC datagram size, about 1,200 bytes, see BUG-7) |
+| Proxy UDP connections | Must | ✅ Datagrams of any size (chapter 9, decision 12) |
 | Secure authentication of proxies to the gateway | Must | ✅ Ed25519 challenge-response bound to the TLS session. The proxy also verifies the gateway's key |
 | Configurable logging | Must | ✅ stdout + optional log file |
 | Configuration via TOML, CLI | Must | ✅ |
@@ -67,6 +68,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Docker images | Could | ✅ Published on `ghcr.io` for every version |
 | Automatic deployment (Ansible) | Could | ✅ [Playbook](../user/ansible.md) for gateway and proxies |
 | Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state (SEC-4, SEC-6) |
+| VPN access for users (project proposal) | Could | ✅ With a standard WireGuard server next to the proxy (chapter 9, decision 13; [guide](../user/wireguard.md)) |
 | Automatic TLS certificates, IDS/IPS | Could | ❌ Not planned for v1 |
 
 ## Quality Goals

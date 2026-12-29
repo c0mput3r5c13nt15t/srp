@@ -6,12 +6,12 @@
 - The proxy signs `context ‖ nonce ‖ channel binding`. The channel binding is derived from the TLS session of the QUIC connection (TLS exporter), so a signature cannot be relayed into another session (chapter 9, decision 7).
 - **No information leaks:** a proxy that fails to authenticate only learns *that* it failed. Unknown names and wrong signatures get the same answer and take the same time (a random placeholder key is verified for unknown names). Signatures are checked with `verify_strict`, which rejects weak keys.
 - **Authorization:** the gateway config can limit the ports each proxy may expose (`[gateway.allowed_ports]`). A name without a public key in that table is a startup error, so a typo cannot silently remove a limit.
-- **Limits against abuse:** the handshake must finish within 10 s, and at most 256 connections may be in the handshake at once. UDP client state is limited to 4,096 clients per tunnel with a 120 s idle timeout. Control messages are limited to 64 KiB.
+- **Limits against abuse:** the handshake must finish within 10 s, and at most 256 connections may be in the handshake at once. UDP client state is limited to 4,096 clients per tunnel with a 120 s idle timeout, and at most 64 incomplete datagrams (about 4 MiB) are kept per tunnel. Control messages are limited to 64 KiB.
 - **Gateway authentication:** the gateway has its own Ed25519 key pair (`private_key`). The proxy knows the public key (`gateway_pubkey`) and refuses every other gateway during the TLS handshake, before it sends its name (chapter 9, decision 10).
 
 ## 8.2 Transparency
 
-The gateway never looks into application traffic. TCP bytes and UDP payloads are forwarded unchanged; TLS between client and application is end-to-end. The only framing is the 8-byte client id in front of each UDP datagram inside the tunnel.
+The gateway never looks into application traffic. TCP bytes and UDP payloads are forwarded unchanged; TLS between client and application is end-to-end. The only framing is inside the tunnel: an 8-byte client id in front of each UDP datagram, and a 6-byte header on each fragment of a datagram that is too large for one QUIC packet.
 
 ## 8.3 Error handling
 
@@ -41,7 +41,8 @@ Explicit TOML files, one per component (chapter 9, decision 4). Relative paths i
 | Unit tests | next to the code | protocol codec (over in-memory pipes), authentication incl. attack scenarios, config files, UDP client table, CLI |
 | In-process end-to-end | `e2e_tests/` | gateway, proxy and echo application on 127.0.0.1: TCP, UDP, rejections, timeouts, shutdown, limits |
 | Real binaries across networks | `testing/netns-e2e.sh` | three network namespaces with the Docker configs, in CI |
-| Automatic deployment | `testing/ansible/run.sh` | installs gateway and proxy with the Ansible playbook and real systemd, checks the tunnel on port 80 and that a second run changes nothing, in CI |
+| VPN | `testing/wireguard-e2e.sh` | standard WireGuard server and client through the real binaries: transfer in both directions with the default MTU, a path that gets narrower, no readable content on the gateway, unknown keys, in CI |
+| Automatic deployment | `testing/ansible/run.sh` | installs gateway and proxy with the Ansible playbook and real systemd, checks the tunnel on port 80, a WireGuard client, and that a second run changes nothing, in CI |
 | Docker | `testing/compose.yml` | the same topology with the Docker images |
 
 **Coverage:** the unit and in-process tests run 87 % of all lines (`cargo llvm-cov --workspace --ignore-filename-regex e2e_tests`, 22 December 2026, version 1.0.0; the unit test code itself counts too). Not covered are mainly the two `main.rs` files and the log setup; `testing/netns-e2e.sh` runs those with the real binaries.

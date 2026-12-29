@@ -53,6 +53,7 @@ For changes to networking or the protocol, also run the real binaries:
 
 ```bash
 cargo build && testing/netns-e2e.sh        # gateway, proxies and applications in separate network namespaces
+testing/wireguard-e2e.sh                    # a WireGuard VPN through the tunnel (needs wireguard-tools, ethtool, iptables)
 cd testing && docker compose up --build     # the same topology with Docker
 ```
 

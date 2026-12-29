@@ -16,6 +16,7 @@ Client ──TCP/UDP──▶ Gateway ◀══QUIC tunnel══▶ Proxy ──
 - [Running with systemd](user/systemd.md)
 - [Running with Docker](user/docker.md)
 - [Deploying with Ansible](user/ansible.md)
+- [VPN access with WireGuard](user/wireguard.md)
 
 ## For developers
 

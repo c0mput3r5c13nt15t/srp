@@ -13,6 +13,7 @@ Client ──TCP/UDP──▶ Gateway ◀══QUIC tunnel══▶ Proxy ──
 - **Any TCP or UDP service**: from a web server to a game server.
 - **Transparent gateway**: it forwards bytes without reading or changing them. TLS ends at your application, not at the relay.
 - **Works behind NAT**: the proxy connects *out* to the gateway; no port forwarding on your router.
+- **VPN access**: restrict services to your own devices with a standard WireGuard server; the gateway only sees encrypted packets ([guide](docs/user/wireguard.md)).
 - **Authenticated tunnels**: gateway and proxies verify each other with Ed25519 keys; the tunnel is a QUIC (TLS 1.3) connection.
 - **Small and simple**: two static-config binaries, one TOML file each. Runs as a systemd service or in Docker.
 - **Monitoring**: optional heartbeats to [healthchecks.io](https://healthchecks.io) (or a self-hosted instance).
@@ -37,7 +38,7 @@ The documentation is also published as a website: **<https://c0mput3r5c13nt15t.g
 
 | | |
 |---|---|
-| [User guide](docs/user/README.md) | Installation, [configuration](docs/user/configuration.md), [keys](docs/user/authentication.md), [systemd](docs/user/systemd.md), [Docker](docs/user/docker.md), [Ansible](docs/user/ansible.md) |
+| [User guide](docs/user/README.md) | Installation, [configuration](docs/user/configuration.md), [keys](docs/user/authentication.md), [systemd](docs/user/systemd.md), [Docker](docs/user/docker.md), [Ansible](docs/user/ansible.md), [VPN](docs/user/wireguard.md) |
 | [Architecture (arc42)](docs/arc42/01_introduction_and_goals.md) | Goals, building blocks, runtime flows, decisions, [known risks](docs/arc42/11_technical_risks.md) |
 | [Contributing](CONTRIBUTING.md) | Development setup, tests, branch and commit conventions |
 

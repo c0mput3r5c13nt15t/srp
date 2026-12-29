@@ -38,7 +38,33 @@ For UDP services:
 2. the proxy forwards incoming datagrams to the local service
 3. responses are relayed back through the same tunnel path
 
+A datagram that does not fit into one QUIC packet is split into fragments and put together on the other side before it is forwarded (chapter 9, decision 12):
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as Gateway
+    participant P as Proxy
+    participant A as Application
+    C->>G: UDP, 1,452 bytes
+    G->>P: fragment 1 of 2
+    G->>P: fragment 2 of 2
+    P->>A: UDP, 1,452 bytes
+```
+
+If a fragment is lost, the whole datagram is lost, as with any UDP packet.
+
 This supports datagram-based services such as game servers or custom UDP protocols.
+
+## VPN flow
+
+For access through a VPN, the application behind a UDP proxy is a WireGuard server (chapter 9, decision 13):
+
+1. the WireGuard app on the user's device sends its handshake to the exposed port of the gateway
+2. gateway and proxy forward it like any other UDP datagram; the WireGuard server recognises the device by its key, and stays silent if it does not know the key
+3. the device and the WireGuard server exchange encrypted packets through SRP, and the server passes the content on to the services
+
+The gateway takes part in steps 1 to 3 without any key of the VPN.
 
 ## Shutdown flow
 

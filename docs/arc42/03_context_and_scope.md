@@ -47,6 +47,7 @@ The project is designed for users who want to:
 - explicit IP/port mapping
 - configuration-driven deployment
 - transparent forwarding of traffic
+- carrying a WireGuard VPN whose server runs next to the proxy (chapter 9, decision 13)
 
 ## Out of scope
 

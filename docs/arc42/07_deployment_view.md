@@ -56,6 +56,24 @@ Multiple services can be exposed by running multiple proxies or by assigning mul
 
 The same topology can be used for UDP services, with the gateway binding a public UDP socket and relaying datagrams to the local application.
 
+### VPN deployment
+
+A WireGuard server on the proxy host is the application of a UDP proxy. Users reach all services on that host through one exposed port, with the standard WireGuard apps:
+
+```mermaid
+flowchart LR
+    device["Device with<br/>WireGuard app"] -- "UDP 51820" --> gw
+    subgraph public["Public server (VPS)"]
+        gw[srp_gateway]
+    end
+    subgraph private["Proxy host"]
+        px[srp_proxy] -- "UDP 51820" --> wg["WireGuard server"] --> services([Services])
+    end
+    gw <== "QUIC tunnel" ==> px
+```
+
+See the [guide](../user/wireguard.md). The Ansible playbook can install the server.
+
 ## Configuration model
 
 Both components are configured via TOML files. The configuration defines:
@@ -75,7 +93,7 @@ Both components are configured via TOML files. The configuration defines:
 | Linux binaries | Built by CI for every version tag (`release.yml`), and as a prerelease for every commit on `main` | [Installation](../user/installation.md) |
 | systemd service | `deploy/systemd/`: `srp_gateway.service` and the template `srp_proxy@.service` (one instance per exposed service). Unprivileged user, sandboxed; the proxy is restarted after network interruptions. | [systemd](../user/systemd.md) |
 | Docker images | `srp_*/Dockerfile`: multi-stage build, slim Debian runtime, non-root user. Published on `ghcr.io` for every version. Compose files for each host in `deploy/docker/`. | [Docker](../user/docker.md) |
-| Ansible playbook | `deploy/ansible/`: installs gateway and proxies with the systemd units, creates the keys on their hosts and exchanges the public keys. | [Ansible](../user/ansible.md) |
+| Ansible playbook | `deploy/ansible/`: installs gateway and proxies with the systemd units, creates the keys on their hosts and exchanges the public keys. Optionally sets up a WireGuard server. | [Ansible](../user/ansible.md) |
 
 The gateway needs one UDP port for the tunnel (QUIC, `bind_port`) plus the exposed ports. The proxy only needs outbound UDP to the gateway; no inbound port is opened in the private network.
 
