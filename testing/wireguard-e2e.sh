@@ -101,6 +101,11 @@ done
 # wireguard-go puts its control sockets here; hide the ones of the host.
 mount -t tmpfs tmpfs /run
 
+# Ubuntu's AppArmor profile does not let wg read files in /tmp, so use a pipe.
+set_private_key() { # NAMESPACE INTERFACE NAME WG_SET_ARGUMENTS...
+    in_ns "$1" wg set "$2" private-key <(cat "$WORK/$3.key") "${@:4}"
+}
+
 add_wireguard() { # NAMESPACE NAME ADDRESS WG_SET_ARGUMENTS...
     local ns=$1 name=$2 address=$3
     local dev=wg-$name
@@ -110,7 +115,7 @@ add_wireguard() { # NAMESPACE NAME ADDRESS WG_SET_ARGUMENTS...
         PIDS+=($!)
         wait_for "wireguard-go" in_ns "$ns" wg show "$dev"
     fi
-    in_ns "$ns" wg set "$dev" private-key "$WORK/$name.key" "$@"
+    set_private_key "$ns" "$dev" "$name" "$@"
     in_ns "$ns" ip addr add "$address/24" dev "$dev"
     in_ns "$ns" ip link set "$dev" mtu 1420 up # wg-quick's default for a 1,500 byte path
 }
@@ -211,12 +216,12 @@ in_ns "$PROXY_NS" iptables -A "${narrow[@]}" -i eth0
 transfer
 
 step "a client with an unknown key gets no connection"
-in_ns "$CLIENT_NS" wg set wg-client private-key "$WORK/stranger.key"
+set_private_key "$CLIENT_NS" wg-client stranger
 if in_ns "$CLIENT_NS" ping -c 3 -W 1 10.8.0.1 > /dev/null; then
     echo "a client with an unknown key was accepted" >&2
     exit 1
 fi
-in_ns "$CLIENT_NS" wg set wg-client private-key "$WORK/client.key"
+set_private_key "$CLIENT_NS" wg-client client
 wait_for "the known client" in_ns "$CLIENT_NS" ping -c 1 -W 1 10.8.0.1
 echo "    ok"
 
