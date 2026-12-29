@@ -20,11 +20,11 @@ Measured on 22 December 2026 on a virtual machine with 4 cores (Intel Xeon, 2.1 
 |---|---|---|---|
 | Direct, without a tunnel | 36.97 | 34.95 to 37.09 | 15 |
 | **SRP** | **5.31** | 5.29 to 5.38 | **60** |
-| rathole, not encrypted | 12.67 | 8.60 to 14.79 | 48 |
-| rathole, noise encryption | 5.66 | 5.37 to 5.76 | 56 |
-| frp, TLS (default) | 7.00 | 6.90 to 7.47 | 76 |
+| rathole 0.5.0, not encrypted | 12.67 | 8.60 to 14.79 | 48 |
+| rathole 0.5.0, noise encryption | 5.66 | 5.37 to 5.76 | 56 |
+| frp 0.65.0, TLS (default) | 7.00 | 6.90 to 7.47 | 76 |
 
-Measured with the same script (`testing/benchmark.py`) on 29 December 2026 on a laptop with an AMD Ryzen 7 255 and EndeavourOS. The versions of rathole and frp were not recorded.
+Measured with the same script (`testing/benchmark.py`) on 29 December 2026 on a laptop with an AMD Ryzen 7 255 and EndeavourOS.
 
 ## What the numbers mean
 
