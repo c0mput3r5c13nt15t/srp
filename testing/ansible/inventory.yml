@@ -2,6 +2,7 @@
 srp:
   vars:
     ansible_connection: local
+    srp_syslog: {server: "127.0.0.1:5514", transport: tcp, summary_interval: 0}
   children:
     srp_gateway:
       hosts:

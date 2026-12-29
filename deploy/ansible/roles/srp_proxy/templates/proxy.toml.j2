@@ -10,3 +10,10 @@ expose_addr = "{{ item.expose_addr | default('0.0.0.0') }}"
 expose_port = {{ item.expose_port }}
 protocol = "{{ item.protocol }}"
 private_key = "keys/{{ item.name }}.pem"
+{% if srp_syslog is defined %}
+
+[syslog]
+{% for key, value in srp_syslog.items() %}
+{{ key }} = {{ value | to_json }}
+{% endfor %}
+{% endif %}

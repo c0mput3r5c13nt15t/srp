@@ -14,3 +14,7 @@ expose_port = 80
 protocol = "tcp"
 # Relative to /app in the container.
 private_key = "keys/web.pem"
+
+# Optional: report tunnels and traffic to a syslog server.
+# [syslog]
+# server = "192.0.2.5:514"

@@ -22,7 +22,9 @@ WORK=$(mktemp -d)
 echo "hello from the application" > "$WORK/index.html"
 python3 -m http.server 5201 --bind 127.0.0.1 --directory "$WORK" > /dev/null 2>&1 &
 APP=$!
-trap 'kill "$APP"; rm -rf "$WORK"' EXIT
+python3 testing/syslog_server.py 127.0.0.1 5514 > "$WORK/syslog.log" 2>&1 &
+SYSLOG=$!
+trap 'kill "$APP" "$SYSLOG"; rm -rf "$WORK"' EXIT
 
 echo "==> first run: install everything"
 playbook
@@ -34,6 +36,17 @@ if ! answer=$(curl --fail --silent --show-error --retry 20 --retry-delay 1 \
     exit 1
 fi
 [[ $answer == "hello from the application" ]]
+
+echo "==> both services report the request to syslog"
+for program in srp_gateway srp_proxy; do
+    for _ in {1..50}; do
+        grep -q "$program .* FLOW .*result=closed" "$WORK/syslog.log" && continue 2
+        sleep 0.2
+    done
+    echo "no FLOW event from $program:"
+    cat "$WORK/syslog.log"
+    exit 1
+done
 
 echo "==> second run: must not change anything"
 playbook | tee "$WORK/second.log"
