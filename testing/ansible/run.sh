@@ -22,7 +22,17 @@ WORK=$(mktemp -d)
 echo "hello from the application" > "$WORK/index.html"
 python3 -m http.server 5201 --bind 127.0.0.1 --directory "$WORK" > /dev/null 2>&1 &
 APPS=($!)
-trap 'kill "${APPS[@]}"; rm -rf "$WORK"' EXIT
+cleanup() {
+    local status=$?
+    if [[ $status -ne 0 ]]; then
+        echo "----- services and listening ports -----"
+        journalctl --no-pager -u srp_gateway -u 'srp_proxy@*' | tail -100
+        ss -tlnp
+    fi
+    kill "${APPS[@]}" || true
+    rm -rf "$WORK"
+}
+trap cleanup EXIT
 # Two HTTPS applications that share port 443 (SNI routing).
 for service in app:5443 www:5444; do
     name=${service%:*}
@@ -38,11 +48,8 @@ echo "==> first run: install everything"
 playbook
 
 echo "==> HTTP request through the tunnel"
-if ! answer=$(curl --fail --silent --show-error --retry 20 --retry-delay 1 \
-    --retry-all-errors http://127.0.0.1:80/); then
-    journalctl --no-pager -u srp_gateway -u 'srp_proxy@*' | tail -50
-    exit 1
-fi
+answer=$(curl --fail --silent --show-error --retry 20 --retry-delay 1 \
+    --retry-all-errors http://127.0.0.1:80/)
 [[ $answer == "hello from the application" ]]
 
 echo "==> two HTTPS services on port 443"
