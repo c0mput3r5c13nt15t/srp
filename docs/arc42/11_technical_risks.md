@@ -1,6 +1,6 @@
 # Risks and Technical Debts
 
-This chapter lists what is still open in version 1.0 and, in section 11.2, the problems that were found and fixed on the way there. Most of them come from a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0.
+This chapter lists what is still open in version 1.1 and, in section 11.2, the problems that were found and fixed on the way there. Most of them come from a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0.
 
 Priority: **P0** = fix immediately, **P1** = fix before the next release, **P2** = should fix, **P3** = nice to have.
 

@@ -2,7 +2,7 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Gateway and proxy of the same version always work together.
 
-## Unreleased
+## 1.1.0
 
 - Gateway and proxy can report tunnels, client connections, traffic and failed logins to a syslog server (`[syslog]`, [guide](docs/user/monitoring.md)).
 - Fixed: the proxy kept running without a tunnel after the gateway had gone, if a client connection was half-closed at that moment.

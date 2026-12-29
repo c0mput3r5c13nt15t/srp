@@ -67,7 +67,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Docker images | Could | ✅ Published on `ghcr.io` for every version |
 | Automatic deployment (Ansible) | Could | ✅ [Playbook](../user/ansible.md) for gateway and proxies |
 | Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state (SEC-4, SEC-6) |
-| IDS/IPS integration | Could | ✅ (after 1.0) Gateway and proxy report connections, traffic and failed logins to a [syslog server](../user/monitoring.md) (chapter 9, decision 12). SRP does not detect or block attacks itself. |
+| IDS/IPS integration | Could | ✅ since 1.1: gateway and proxy report connections, traffic and failed logins to a [syslog server](../user/monitoring.md) (chapter 9, decision 12). SRP does not detect or block attacks itself. |
 | Automatic TLS certificates | Could | ❌ Not planned for v1 |
 
 ## Quality Goals
