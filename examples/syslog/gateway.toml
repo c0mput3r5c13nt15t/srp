@@ -1,0 +1,16 @@
+[gateway]
+bind_addr = "127.0.0.1"
+bind_port = 7000
+private_key = "./examples/keys/sample_privkey_gateway.pem"
+
+[gateway.pubkeys]
+"tcp_proxy" = "./examples/keys/sample_pubkey_tcp.pem"
+
+# Only `server` is required; the other values are the defaults.
+[syslog]
+server = "127.0.0.1:5514"
+transport = "udp"
+facility = "daemon"
+flows = true
+summary_interval = 300
+max_messages_per_minute = 300

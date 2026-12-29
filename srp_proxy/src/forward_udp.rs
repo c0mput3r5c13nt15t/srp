@@ -31,6 +31,7 @@ use shared::{
         self, CLIENT_IDLE_TIMEOUT, CLIENT_SWEEP_INTERVAL, ClientId, MAX_CLIENTS, RECV_RETRY_DELAY,
         UDP_BUFFER_SIZE_BYTES,
     },
+    traffic::{Flow, FlowResult, TunnelMonitor},
 };
 use tokio::{net::UdpSocket, sync::mpsc, task::JoinHandle, time::Instant};
 use tokio_util::sync::CancellationToken;
@@ -48,6 +49,7 @@ const RESPONSE_QUEUE: usize = 1024;
 pub async fn forward_udp(
     connection: Connection,
     app_addr: SocketAddr,
+    monitor: &Arc<TunnelMonitor>,
     shutdown: CancellationToken,
 ) -> Result<()> {
     let mut clients: ClientTable<AppSocket> = ClientTable::new(MAX_CLIENTS);
@@ -68,7 +70,10 @@ pub async fn forward_udp(
             }
 
             _ = sweep.tick() => {
-                let removed = clients.remove_idle(Instant::now(), CLIENT_IDLE_TIMEOUT);
+                let mut removed = clients.remove_idle(Instant::now(), CLIENT_IDLE_TIMEOUT);
+                for client in &mut removed {
+                    client.flow.set_result(FlowResult::Idle);
+                }
                 if !removed.is_empty() {
                     debug!("[udp] closed {} idle application sockets", removed.len());
                 }
@@ -90,10 +95,12 @@ pub async fn forward_udp(
                 };
 
                 if clients.get(id, Instant::now()).is_none() {
-                    match open_app_socket(id, app_addr, &response_tx, &mut clients).await {
+                    match open_app_socket(id, app_addr, &response_tx, &mut clients, monitor).await {
                         Ok(socket) => {
                             info!("[udp] new client {id}");
-                            clients.insert(id, socket, Instant::now());
+                            if let Some(mut oldest) = clients.insert(id, socket, Instant::now()) {
+                                oldest.flow.set_result(FlowResult::Displaced);
+                            }
                         }
                         Err(e) => {
                             warn!("[udp] cannot open socket to application {app_addr}: {e}");
@@ -104,17 +111,23 @@ pub async fn forward_udp(
                 let Some(client) = clients.get(id, Instant::now()) else {
                     continue;
                 };
-                if let Err(e) = client.socket.send(payload).await {
-                    debug!("[udp] send to application for client {id} failed: {e}");
+                match client.socket.send(payload).await {
+                    Ok(_) => client.flow.count_in(payload.len()),
+                    Err(e) => debug!("[udp] send to application for client {id} failed: {e}"),
                 }
             }
 
             // Application -> tunnel
             Some((id, msg)) = response_rx.recv() => {
                 // An answer counts as activity of the client.
-                clients.get(id, Instant::now());
+                let client = clients.get(id, Instant::now());
+                let payload_len = msg.len() - datagram::HEADER_SIZE;
                 match connection.send_datagram(msg) {
-                    Ok(()) => {}
+                    Ok(()) => {
+                        if let Some(client) = client {
+                            client.flow.count_out(payload_len);
+                        }
+                    }
                     Err(SendDatagramError::TooLarge) => {
                         // BUG-7: QUIC datagrams must fit into one packet.
                         if !warned_too_large {
@@ -150,17 +163,19 @@ async fn open_app_socket(
     app_addr: SocketAddr,
     responses: &mpsc::Sender<(ClientId, Bytes)>,
     clients: &mut ClientTable<AppSocket>,
+    monitor: &Arc<TunnelMonitor>,
 ) -> std::io::Result<AppSocket> {
-    let error = match AppSocket::connect(id, app_addr, responses.clone()).await {
+    let error = match AppSocket::connect(id, app_addr, responses.clone(), monitor).await {
         Ok(socket) => return Ok(socket),
         Err(e) => e,
     };
-    let Some(oldest) = clients.remove_oldest() else {
+    let Some(mut oldest) = clients.remove_oldest() else {
         return Err(error);
     };
     debug!("[udp] {error}; closing the application socket that was silent for longest");
+    oldest.flow.set_result(FlowResult::Displaced);
     oldest.close().await;
-    AppSocket::connect(id, app_addr, responses.clone()).await
+    AppSocket::connect(id, app_addr, responses.clone(), monitor).await
 }
 
 /// The socket towards the application for one client, plus the task that
@@ -168,6 +183,7 @@ async fn open_app_socket(
 struct AppSocket {
     socket: Arc<UdpSocket>,
     reader: JoinHandle<()>,
+    flow: Flow,
 }
 
 impl AppSocket {
@@ -175,6 +191,7 @@ impl AppSocket {
         id: ClientId,
         app_addr: SocketAddr,
         responses: mpsc::Sender<(ClientId, Bytes)>,
+        monitor: &Arc<TunnelMonitor>,
     ) -> std::io::Result<Self> {
         let unspecified: SocketAddr = match app_addr {
             SocketAddr::V4(_) => ([0, 0, 0, 0], 0).into(),
@@ -206,7 +223,13 @@ impl AppSocket {
             }
         });
 
-        Ok(Self { socket, reader })
+        let mut flow = monitor.flow(None);
+        flow.set_id(id);
+        Ok(Self {
+            socket,
+            reader,
+            flow,
+        })
     }
 
     /// Close the socket and wait until its file descriptor is free.

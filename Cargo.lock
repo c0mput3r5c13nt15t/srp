@@ -429,6 +429,7 @@ dependencies = [
  "srp_proxy",
  "tokio",
  "tokio-util",
+ "toml",
 ]
 
 [[package]]

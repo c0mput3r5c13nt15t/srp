@@ -30,5 +30,5 @@ serde_json = "1.0.149"
 thiserror = "2.0.21"
 time = { version = "0.3.47", features = ["formatting"] }
 tokio = { version = "1.52.1", features = ["full"] }
-tokio-util = "0.7.18"
+tokio-util = { version = "0.7.18", features = ["io-util"] }
 toml = "1.1.8"

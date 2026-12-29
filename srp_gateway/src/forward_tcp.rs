@@ -22,8 +22,11 @@
 use anyhow::Result;
 use log::{debug, error, info};
 use quinn::Connection;
-use shared::tcp_relay;
-use std::time::Duration;
+use shared::{
+    tcp_relay,
+    traffic::{Flow, FlowResult, TunnelMonitor},
+};
+use std::{sync::Arc, time::Duration};
 use tokio::{
     net::{TcpListener, TcpStream},
     task::JoinSet,
@@ -38,6 +41,7 @@ const ACCEPT_RETRY_DELAY: Duration = Duration::from_secs(1);
 pub async fn forward_tcp(
     connection: Connection,
     listener: TcpListener,
+    monitor: &Arc<TunnelMonitor>,
     shutdown: CancellationToken,
 ) -> Result<()> {
     let mut tasks = JoinSet::new();
@@ -70,8 +74,9 @@ pub async fn forward_tcp(
                 };
                 debug!("[tcp] client {peer} connected");
                 let connection = connection.clone();
+                let flow = monitor.flow(Some(peer));
                 tasks.spawn(async move {
-                    if let Err(e) = tunnel_client(connection, client).await {
+                    if let Err(e) = tunnel_client(connection, client, flow).await {
                         debug!("[tcp] client {peer}: {e}");
                     }
                 });
@@ -97,9 +102,13 @@ pub async fn forward_tcp(
 }
 
 /// Forward one client connection over its own QUIC stream.
-async fn tunnel_client(connection: Connection, client: TcpStream) -> Result<()> {
+async fn tunnel_client(connection: Connection, client: TcpStream, mut flow: Flow) -> Result<()> {
+    flow.set_result(FlowResult::Aborted);
     let (mut send, recv) = connection.open_bi().await?;
+    flow.set_id(send.id().index());
     tcp_relay::announce(&mut send).await?;
-    tcp_relay::relay(client, send, recv).await?;
+    let (count_in, count_out) = (|n| flow.count_in(n), |n| flow.count_out(n));
+    tcp_relay::relay(&connection, client, send, recv, count_in, count_out).await?;
+    flow.set_result(FlowResult::Closed);
     Ok(())
 }

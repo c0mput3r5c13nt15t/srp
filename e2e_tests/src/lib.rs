@@ -35,7 +35,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use ed25519_dalek::{SigningKey, VerifyingKey, pkcs8::DecodePrivateKey};
-use shared::protocol::{Protocol, ProxyConfigRequest};
+use shared::{
+    protocol::{Protocol, ProxyConfigRequest},
+    syslog::{Syslog, SyslogTask},
+};
 use srp_gateway::Gateway;
 use srp_proxy::{ProxyOptions, run_proxy};
 use tokio::{
@@ -163,6 +166,8 @@ pub struct ProxySpec {
     pub expose_port: u16,
     /// The gateway key the proxy trusts. Defaults to the test gateway's.
     pub gateway_key: VerifyingKey,
+    /// Defaults to none.
+    pub syslog: Syslog,
 }
 
 impl ProxySpec {
@@ -174,6 +179,7 @@ impl ProxySpec {
             app,
             expose_port: free_port(protocol),
             gateway_key: gateway_key(),
+            syslog: Syslog::default(),
         }
     }
 }
@@ -194,6 +200,7 @@ pub fn spawn_proxy(
             expose_port: spec.expose_port,
             protocol: spec.protocol,
         },
+        syslog: spec.syslog.clone(),
     };
     tokio::spawn(async move { Ok(run_proxy(options, shutdown).await?) })
 }
@@ -229,13 +236,25 @@ impl Tunnel {
     /// Opens one TCP connection to `app` through the tunnel to check that it
     /// is ready. A UDP application must answer datagrams.
     pub async fn start_for(protocol: Protocol, app: SocketAddr) -> Self {
+        Self::start_monitored(protocol, app, Syslog::default(), Syslog::default()).await
+    }
+
+    /// Like [`Tunnel::start_for`], with gateway and proxy sending their
+    /// events to the given syslog connections.
+    pub async fn start_monitored(
+        protocol: Protocol,
+        app: SocketAddr,
+        gateway_syslog: Syslog,
+        proxy_syslog: Syslog,
+    ) -> Self {
         let key = match protocol {
             Protocol::Tcp => SampleKey::Tcp,
             Protocol::Udp => SampleKey::Udp,
         };
 
-        let gateway = start_gateway();
-        let spec = ProxySpec::new(key, protocol, app);
+        let gateway = run_gateway(bind_gateway().with_syslog(gateway_syslog));
+        let mut spec = ProxySpec::new(key, protocol, app);
+        spec.syslog = proxy_syslog;
         let proxy = spawn_proxy(gateway.addr, &spec, gateway.shutdown.clone());
         let exposed = SocketAddr::from((LOCALHOST, spec.expose_port));
 
@@ -398,4 +417,61 @@ pub async fn silent_connection(gateway: SocketAddr) -> (quinn::Endpoint, quinn::
     srp_proxy::connect(gateway, &gateway_key())
         .await
         .expect("connect to gateway")
+}
+
+/// A syslog server that receives the events of one component over UDP.
+pub struct SyslogServer {
+    socket: UdpSocket,
+    addr: SocketAddr,
+}
+
+impl SyslogServer {
+    pub async fn start() -> Self {
+        let socket = UdpSocket::bind((LOCALHOST, 0)).await.unwrap();
+        let addr = socket.local_addr().unwrap();
+        Self { socket, addr }
+    }
+
+    /// Connect a component to the server. `options` are further lines of the
+    /// `[syslog]` config section.
+    pub fn connect(&self, options: &str) -> (Syslog, SyslogTask) {
+        connect_syslog(self.addr, options)
+    }
+
+    /// Wait for the next event of `kind` (e.g. `FLOW`) that contains `text`.
+    /// Skips all others. Returns the event's `key=value` pairs.
+    pub async fn next(&self, kind: &str, text: &str) -> String {
+        let mut buf = [0u8; 2048];
+        timeout(TIMEOUT, async {
+            loop {
+                let len = self.socket.recv(&mut buf).await.expect("receive event");
+                let event = std::str::from_utf8(&buf[..len]).expect("event is UTF-8");
+                if let Some((_, fields)) = event.split_once(&format!(" {kind} - "))
+                    && fields.contains(text)
+                {
+                    return fields.to_owned();
+                }
+            }
+        })
+        .await
+        .unwrap_or_else(|_| panic!("no {kind} event with {text:?}"))
+    }
+
+    /// All events received so far.
+    pub fn received(&self) -> Vec<String> {
+        let mut buf = [0u8; 2048];
+        std::iter::from_fn(|| {
+            self.socket
+                .try_recv(&mut buf)
+                .ok()
+                .map(|len| String::from_utf8_lossy(&buf[..len]).into_owned())
+        })
+        .collect()
+    }
+}
+
+pub fn connect_syslog(server: SocketAddr, options: &str) -> (Syslog, SyslogTask) {
+    let settings = toml::from_str(&format!("server = \"{server}\"\n{options}"))
+        .expect("valid syslog settings");
+    Syslog::start(&settings, "srp_test")
 }

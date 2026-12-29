@@ -27,16 +27,22 @@ async fn main() -> Result<()> {
     logging::init_from(&args, config.logging.as_ref())?;
 
     let settings = config.gateway;
-    service::run("gateway", config.healthchecks, |shutdown| async move {
-        Gateway::bind(
-            settings.bind_socket(),
-            &settings.private_key,
-            settings.pubkeys,
-        )?
-        .with_allowed_ports(settings.allowed_ports)?
-        .run(shutdown)
-        .await
-    })
+    service::run(
+        "gateway",
+        config.healthchecks,
+        config.syslog,
+        |shutdown, syslog| async move {
+            Gateway::bind(
+                settings.bind_socket(),
+                &settings.private_key,
+                settings.pubkeys,
+            )?
+            .with_allowed_ports(settings.allowed_ports)?
+            .with_syslog(syslog)
+            .run(shutdown)
+            .await
+        },
+    )
     .await?;
     Ok(())
 }
