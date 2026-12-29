@@ -31,6 +31,7 @@ use shared::{
         self, CLIENT_IDLE_TIMEOUT, CLIENT_SWEEP_INTERVAL, ClientId, MAX_CLIENTS, RECV_RETRY_DELAY,
         UDP_BUFFER_SIZE_BYTES,
     },
+    fragmentation,
 };
 use tokio::{net::UdpSocket, sync::mpsc, task::JoinHandle, time::Instant};
 use tokio_util::sync::CancellationToken;
@@ -53,7 +54,8 @@ pub async fn forward_udp(
     let mut clients: ClientTable<AppSocket> = ClientTable::new(MAX_CLIENTS);
     let (response_tx, mut response_rx) = mpsc::channel::<(ClientId, Bytes)>(RESPONSE_QUEUE);
     let mut sweep = tokio::time::interval(CLIENT_SWEEP_INTERVAL);
-    let mut warned_too_large = false;
+    let mut sender = fragmentation::Sender::default();
+    let mut receiver = fragmentation::Receiver::default();
 
     loop {
         tokio::select! {
@@ -81,7 +83,15 @@ pub async fn forward_udp(
                     Err(reason) => return tunnel_closed(reason),
                 };
                 // BUG-6: a malformed datagram is dropped, it does not end the tunnel.
-                let (id, payload) = match datagram::decode(&data) {
+                let message = match receiver.receive(data) {
+                    Ok(Some(message)) => message,
+                    Ok(None) => continue, // more fragments to come
+                    Err(e) => {
+                        warn!("[udp] dropping malformed fragment from gateway: {e}");
+                        continue;
+                    }
+                };
+                let (id, payload) = match datagram::decode(&message) {
                     Ok(v) => v,
                     Err(e) => {
                         warn!("[udp] dropping malformed datagram from gateway: {e}");
@@ -113,18 +123,8 @@ pub async fn forward_udp(
             Some((id, msg)) = response_rx.recv() => {
                 // An answer counts as activity of the client.
                 clients.get(id, Instant::now());
-                match connection.send_datagram(msg) {
+                match sender.send(&connection, msg) {
                     Ok(()) => {}
-                    Err(SendDatagramError::TooLarge) => {
-                        // BUG-7: QUIC datagrams must fit into one packet.
-                        if !warned_too_large {
-                            warn!(
-                                "[udp] dropping answers larger than {:?} bytes from the application",
-                                connection.max_datagram_size().map(|m| m - datagram::HEADER_SIZE)
-                            );
-                            warned_too_large = true;
-                        }
-                    }
                     Err(SendDatagramError::ConnectionLost(reason)) => return tunnel_closed(reason),
                     Err(e) => debug!("[udp] cannot forward answer for client {id}: {e}"),
                 }
