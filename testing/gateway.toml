@@ -10,3 +10,6 @@ private_key = "./examples/keys/sample_privkey_gateway.pem"
 [gateway.allowed_ports]
 "tcp_proxy" = [8080]
 "udp_proxy" = [8081]
+
+[syslog]
+server = "172.25.0.9:5514"

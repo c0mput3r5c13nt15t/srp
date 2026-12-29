@@ -3,11 +3,13 @@
 #   host:8080/tcp, host:8081/udp
 #        |
 #   srp_gateway 172.25.0.2 ── "internet" ── srp_proxy     172.25.0.3 ── "home" ── app (Caddy)  172.26.0.4:80
-#                                         srp_proxy_udp 172.25.0.4             udp_echo     172.26.0.5:5353
+#        |                                srp_proxy_udp 172.25.0.4             udp_echo     172.26.0.5:5353
+#   syslog      172.25.0.9:5514 (events of all three)
 #
 # Usage: docker compose up --build
 #        curl http://127.0.0.1:8080/        # -> "Caddy HTTP Server"
 #        echo hi | nc -u -w1 127.0.0.1 8081 # -> "hi"
+#        docker compose logs syslog         # -> FLOW events of gateway and proxies
 #
 # testing/netns-e2e.sh runs the same configs without Docker (and in CI).
 
@@ -80,6 +82,16 @@ services:
     networks:
       home:
         ipv4_address: 172.26.0.5
+
+  syslog:
+    image: python:3-alpine
+    container_name: syslog
+    volumes:
+      - ./syslog_server.py:/syslog_server.py:ro
+    command: ["python3", "/syslog_server.py", "0.0.0.0", "5514"]
+    networks:
+      internet:
+        ipv4_address: 172.25.0.9
 
 networks:
   internet:
