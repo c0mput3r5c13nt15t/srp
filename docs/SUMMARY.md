@@ -9,6 +9,7 @@
 - [Deployment guide](user/deployment.md)
 - [Configuration reference](user/configuration.md)
 - [Authentication and keys](user/authentication.md)
+- [Monitoring traffic with syslog](user/monitoring.md)
 - [Running with systemd](user/systemd.md)
 - [Running with Docker](user/docker.md)
 - [Deploying with Ansible](user/ansible.md)

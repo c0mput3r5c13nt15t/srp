@@ -67,6 +67,7 @@ Both components are configured via TOML files. The configuration defines:
 - public exposure target
 - optionally, which ports each proxy may expose
 - protocol type
+- optionally, a syslog server for events about the forwarded traffic
 
 ## Packaging and operation
 
@@ -77,7 +78,7 @@ Both components are configured via TOML files. The configuration defines:
 | Docker images | `srp_*/Dockerfile`: multi-stage build, slim Debian runtime, non-root user. Published on `ghcr.io` for every version. Compose files for each host in `deploy/docker/`. | [Docker](../user/docker.md) |
 | Ansible playbook | `deploy/ansible/`: installs gateway and proxies with the systemd units, creates the keys on their hosts and exchanges the public keys. | [Ansible](../user/ansible.md) |
 
-The gateway needs one UDP port for the tunnel (QUIC, `bind_port`) plus the exposed ports. The proxy only needs outbound UDP to the gateway; no inbound port is opened in the private network.
+The gateway needs one UDP port for the tunnel (QUIC, `bind_port`) plus the exposed ports. The proxy only needs outbound UDP to the gateway; no inbound port is opened in the private network. If syslog is used, each component also connects to its syslog server; because that connection is not encrypted, the server should be on the same host or in a trusted network.
 
 ## Summary
 

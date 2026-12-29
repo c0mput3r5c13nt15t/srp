@@ -22,6 +22,7 @@ Each proxy exposes **one** port, for TCP or UDP. To expose several services, run
 | [Deployment guide](deployment.md) | Step by step: gateway on a VPS, proxy at home, first test |
 | [Configuration reference](configuration.md) | Every option of the config files, command line flags, environment |
 | [Authentication and keys](authentication.md) | Generate, install and rotate the proxy keys |
+| [Monitoring traffic](monitoring.md) | Events for a syslog server, examples for rsyslog and fail2ban |
 | [Running with systemd](systemd.md) | Unit files, restarts, logs |
 | [Running with Docker](docker.md) | Images and a Compose example |
 | [Deploying with Ansible](ansible.md) | Install gateway and proxies on several hosts automatically |

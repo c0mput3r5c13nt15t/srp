@@ -74,3 +74,18 @@ The system is not limited to HTTP-style traffic. It supports both stream-based a
 **Decision:** SRP authenticates gateway and proxies, but not the users of a service. A client application is out of scope for v1 (chapter 1), and a login at the gateway would contradict decision 3, because the gateway would have to understand the application's protocol.
 
 **Consequences:** every exposed port is public. A service that must be restricted needs its own login, or a tool such as an authenticating web server next to it. The proposal's requirement is met only for proxies.
+
+## Decision 12: report traffic as syslog events, leave detection to other tools
+
+**Context:** operators want to see who uses an exposed service and to connect an intrusion detection or prevention system (#21). Such a system could be built into the gateway, attached to a metrics interface (Prometheus), or be fed with logs.
+
+**Decision:** gateway and proxy send events in the syslog format (RFC 5424, UDP or TCP) with `key=value` pairs. SRP reports, but it does not analyse or block. One event describes a finished flow, instead of one for its start and one for its end; a summary per tunnel covers flows that are still open. Each kind of event has its own limit per minute. TLS for syslog is not built in.
+
+**Consequences:**
+
+- Existing tools (rsyslog, fail2ban, SIEM systems) can be used without an adapter, and the gateway stays lightweight and transparent (decision 3).
+- Flows are numbered per tunnel with ids that QUIC and the UDP framing already have, so the wire protocol did not change.
+- Very long connections appear in detail only when they end.
+- Events are unencrypted. For a remote syslog server, a local rsyslog has to forward them over TLS (SEC-10 in chapter 11).
+- Events can be lost if the syslog server is down for long. They are for monitoring, not an audit trail.
+- Counting the bytes had no measurable effect on throughput or round trip (`testing/benchmark.py`, 29 December 2026, 4 cores: medians of two runs 2.64 and 2.59 Gbit/s before, 2.53 and 2.62 after; round trip 130 and 127 µs before, 123 and 130 µs after). This was measured without a `[syslog]` section.

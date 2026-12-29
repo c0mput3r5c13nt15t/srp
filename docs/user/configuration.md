@@ -32,6 +32,9 @@ log_level = "info"
 [healthchecks]            # optional
 url = "https://hc-ping.com/<uuid>"
 interval = 60
+
+[syslog]                  # optional
+server = "127.0.0.1:514"
 ```
 
 | Key | Type | Required | Meaning |
@@ -66,6 +69,9 @@ log_level = "info"
 [healthchecks]                    # optional
 url = "https://hc-ping.com/<uuid>"
 interval = 60
+
+[syslog]                          # optional
+server = "127.0.0.1:514"
 ```
 
 | Key | Type | Required | Meaning |
@@ -130,6 +136,26 @@ Each ping is tried up to three times. A failed ping only produces a warning; SRP
 
 Instead of the config section you can set the environment variable `HEALTHCHECKS_URL` (then the interval is 60 s). If both are set, the config file wins.
 
+## Syslog (both components, optional)
+
+Reports tunnels, client connections, traffic and failed logins to a syslog server. The [monitoring guide](monitoring.md) explains the events and shows how to use them.
+
+```toml
+[syslog]
+server = "127.0.0.1:514"
+```
+
+| Key | Type | Required | Meaning |
+|---|---|---|---|
+| `syslog.server` | IP address and port | yes, if the section exists | The syslog server. Host names are not supported. |
+| `syslog.transport` | `"udp"` or `"tcp"` | no (default `"udp"`) | How messages are sent: one per datagram (RFC 5426), or over a connection with octet counting (RFC 6587). Both are unencrypted. |
+| `syslog.facility` | `user`, `daemon`, `auth`, `authpriv`, `local0` to `local7` | no (default `"daemon"`) | Category under which the server files the messages. |
+| `syslog.flows` | boolean | no (default `true`) | Send a `FLOW` event for every client connection or UDP session that has ended. |
+| `syslog.summary_interval` | seconds | no (default `300`) | Time between two `SUMMARY` events of a tunnel. `0` turns them off. |
+| `syslog.max_messages_per_minute` | number, at least 1 | no (default `300`) | Limit against floods. It applies separately to `FLOW`, to `HANDSHAKE_FAILED` and to all other events. What exceeds it is counted and reported. |
+
+The `[logging]` section and the command line flags do not affect these events.
+
 ## Command line
 
 ```
@@ -174,4 +200,5 @@ The repository contains working examples:
 - [`examples/tcp/`](https://github.com/c0mput3r5c13nt15t/srp/tree/main/examples/tcp): TCP service, gateway and proxy on one host
 - [`examples/udp/`](https://github.com/c0mput3r5c13nt15t/srp/tree/main/examples/udp): UDP service
 - [`examples/logging/`](https://github.com/c0mput3r5c13nt15t/srp/tree/main/examples/logging): gateway with a log file
+- [`examples/syslog/`](https://github.com/c0mput3r5c13nt15t/srp/tree/main/examples/syslog): gateway and proxy that report to a syslog server
 - [`testing/`](https://github.com/c0mput3r5c13nt15t/srp/tree/main/testing): gateway with a TCP and a UDP proxy in separate networks (Docker Compose)

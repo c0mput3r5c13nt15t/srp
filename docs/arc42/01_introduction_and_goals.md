@@ -20,7 +20,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 + Monitoring via Healthchecks
 #### Could have
 + Automatic TLS certificates (letsencrypt certbot)
-+ IDS/IPS integration
++ IDS/IPS integration: monitoring of the forwarded traffic with syslog
 #### Won't have
 + Client application
 + Authentication of users at the gateway (chapter 9, decision 11)
@@ -47,7 +47,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 + Fancy UI
 
 
-## Status of the requirements (v1.0)
+## Status of the requirements
 
 | Requirement | Priority | Status |
 |---|---|---|
@@ -67,7 +67,8 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Docker images | Could | ✅ Published on `ghcr.io` for every version |
 | Automatic deployment (Ansible) | Could | ✅ [Playbook](../user/ansible.md) for gateway and proxies |
 | Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state (SEC-4, SEC-6) |
-| Automatic TLS certificates, IDS/IPS | Could | ❌ Not planned for v1 |
+| IDS/IPS integration | Could | ✅ (after 1.0) Gateway and proxy report connections, traffic and failed logins to a [syslog server](../user/monitoring.md) (chapter 9, decision 12). SRP does not detect or block attacks itself. |
+| Automatic TLS certificates | Could | ❌ Not planned for v1 |
 
 ## Quality Goals
 

@@ -22,7 +22,7 @@ flowchart LR
 |---|---|
 | `srp_gateway` | Public relay. Accepts proxies over QUIC, authenticates them, binds the exposed port and forwards client traffic into the tunnel. |
 | `srp_proxy` | Private-side component. Connects *out* to the gateway, authenticates, requests the exposure and forwards tunnelled traffic to the application. |
-| `shared` | Library used by both: control protocol, UDP framing, config files, CLI, logging, healthchecks, service lifecycle. |
+| `shared` | Library used by both: control protocol, UDP framing, config files, CLI, logging, healthchecks, traffic accounting, syslog, service lifecycle. |
 | `e2e_tests` | Test-only crate. Runs gateway, proxy and an echo application in one process on 127.0.0.1 (harness: `e2e_tests/src/lib.rs`). |
 
 **Interfaces**
@@ -34,6 +34,7 @@ flowchart LR
 | TCP forwarding: one bidirectional QUIC stream per client connection, starting with one opening byte | proxy ↔ gateway | `shared::tcp_relay` |
 | Config files (TOML) | operator → both | `shared::config`, examples in `examples/` |
 | Healthchecks pings (HTTP) | both → monitoring | `shared::healthchecks` |
+| Events (syslog, RFC 5424 over UDP or TCP) | both → syslog server | `shared::syslog`; events in the [monitoring guide](../user/monitoring.md) |
 
 Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (load config, set up logging, run). This keeps the logic testable without starting processes.
 
@@ -47,7 +48,7 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 | `auth.rs` | Gateway side of the challenge-response authentication (Ed25519, bound to the TLS session). `KeyStore`: the proxies' public keys, loaded once at startup. `AuthError`, `KeyError`. |
 | `endpoint.rs` | QUIC server endpoint: self-signed certificate for the gateway's permanent key, transport settings. |
 | `forward_tcp.rs` | Accepts client TCP connections and tunnels each over its own QUIC stream. |
-| `forward_udp.rs` | `ClientTable`: maps client addresses to client ids, with idle timeout and size limit; tunnels datagrams. |
+| `forward_udp.rs` | `Clients`: maps client addresses to client ids and flows, with idle timeout and size limit; tunnels datagrams. |
 | `main.rs` | CLI → `GatewayConfig` → `shared::service::run(Gateway…)`. |
 
 ### Whitebox `srp_proxy`
@@ -72,4 +73,6 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 | `cli` | Command line arguments (shared by both binaries). |
 | `logging` | Logging to stdout and, optionally, a file. |
 | `healthchecks` | healthchecks.io-compatible pings and heartbeat. |
-| `service` | Lifecycle: SIGINT (Ctrl+C) or SIGTERM → shutdown token, heartbeat, final ping, `error_chain`. |
+| `traffic` | `TunnelMonitor` and `Flow`: count the forwarded bytes per tunnel and per client connection or UDP session, and report them as events. |
+| `syslog` | `Syslog`: formats events and hands them to a background task that sends them. Limit per kind of event, bounded queue, reconnect. |
+| `service` | Lifecycle: SIGINT (Ctrl+C) or SIGTERM → shutdown token, heartbeat, syslog connection, final ping, `error_chain`. |

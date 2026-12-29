@@ -53,4 +53,7 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-19 | Operability | An administrator runs the Ansible playbook on fresh hosts → a working tunnel without manual steps; a second run changes nothing | `testing/ansible/run.sh` (CI) |
 | Q-20 | Performance | One client downloads or uploads through the tunnel on a 4-core server → at least 1 Gbit/s, less than 1 ms added to a round trip | [`testing/benchmark.py`](../benchmark.md) (by hand) |
 | Q-21 | Security | Forged source addresses fill the UDP client table, or the proxy runs out of file descriptors → new clients are still served | Unit test `flood_of_addresses_does_not_lock_out_new_clients`; `testing/netns-e2e.sh` |
-
+| Q-22 | Operability | An administrator wants to know who used a service → gateway and proxy report each connection with matching number and sizes | e2e `tcp_connection_is_reported_by_both_sides`; `testing/netns-e2e.sh` (CI) |
+| Q-23 | Security | Someone fails to log in → the syslog server learns address and reason, and a crafted proxy name cannot forge an event | e2e `failed_logins_are_reported_with_the_address` |
+| Q-24 | Security, Operability | A flood of connections → at most `max_messages_per_minute` events of that kind, others still arrive, the rest is counted | unit test `flood_is_limited_reported_and_does_not_hide_other_events` |
+| Q-25 | Reliability | The syslog server hangs or is unreachable → forwarding and shutdown are not delayed, memory stays bounded | e2e `tunnel_works_while_the_syslog_server_hangs`; unit test `unreachable_server_neither_blocks_nor_uses_up_memory` |

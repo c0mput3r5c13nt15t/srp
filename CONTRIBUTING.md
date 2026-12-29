@@ -64,7 +64,7 @@ cd testing && docker compose up --build     # the same topology with Docker
 - **End-to-end tests** are in [`e2e_tests/tests/`](e2e_tests/tests/). Only the harness `e2e_tests/src/lib.rs` uses the gateway and proxy APIs; when an API changes, adapt the harness, not the tests.
 - **Every bug fix comes with a test** that fails without the fix.
 - A known bug that is not fixed yet can be documented as a test with `#[ignore = "<ID>: …"]`. `cargo test -p e2e_tests -- --ignored` shows them.
-- Every config file in `examples/` and `testing/` is parsed by a unit test in `shared/src/config.rs`. Add new example files there.
+- Every config file in `examples/`, `testing/` and `deploy/` is parsed by a unit test in `shared/src/config.rs`. Add new example files there.
 
 ## Code conventions
 

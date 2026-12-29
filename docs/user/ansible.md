@@ -27,6 +27,7 @@ Always run the playbook for **all** hosts, not with `--limit`: the gateway needs
 | `srp_services` | each proxy host | yes | List of services to expose, see below |
 | `srp_gateway_bind_addr` | `srp_gateway` | no (`0.0.0.0`) | Address on which the gateway accepts tunnels |
 | `srp_gateway_bind_port` | `srp_gateway` | no (`7000`) | UDP port for the tunnels |
+| `srp_syslog` | all hosts or a single one | no | Options of the [`[syslog]` section](configuration.md#syslog-both-components-optional), e.g. `{server: "192.0.2.5:514"}` |
 | `srp_binary_dir` | any | no (`target/release`) | Directory on your machine that contains the binaries |
 
 Each entry in `srp_services` becomes one proxy (`srp_proxy@<name>`):

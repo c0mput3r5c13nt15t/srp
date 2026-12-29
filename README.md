@@ -15,7 +15,7 @@ Client ──TCP/UDP──▶ Gateway ◀══QUIC tunnel══▶ Proxy ──
 - **Works behind NAT**: the proxy connects *out* to the gateway; no port forwarding on your router.
 - **Authenticated tunnels**: gateway and proxies verify each other with Ed25519 keys; the tunnel is a QUIC (TLS 1.3) connection.
 - **Small and simple**: two static-config binaries, one TOML file each. Runs as a systemd service or in Docker.
-- **Monitoring**: optional heartbeats to [healthchecks.io](https://healthchecks.io) (or a self-hosted instance).
+- **Monitoring**: optional heartbeats to [healthchecks.io](https://healthchecks.io) (or a self-hosted instance), and events about connections and failed logins for a [syslog server](docs/user/monitoring.md).
 
 ## Quick start
 
@@ -37,7 +37,7 @@ The documentation is also published as a website: **<https://c0mput3r5c13nt15t.g
 
 | | |
 |---|---|
-| [User guide](docs/user/README.md) | Installation, [configuration](docs/user/configuration.md), [keys](docs/user/authentication.md), [systemd](docs/user/systemd.md), [Docker](docs/user/docker.md), [Ansible](docs/user/ansible.md) |
+| [User guide](docs/user/README.md) | Installation, [configuration](docs/user/configuration.md), [keys](docs/user/authentication.md), [monitoring](docs/user/monitoring.md), [systemd](docs/user/systemd.md), [Docker](docs/user/docker.md), [Ansible](docs/user/ansible.md) |
 | [Architecture (arc42)](docs/arc42/01_introduction_and_goals.md) | Goals, building blocks, runtime flows, decisions, [known risks](docs/arc42/11_technical_risks.md) |
 | [Contributing](CONTRIBUTING.md) | Development setup, tests, branch and commit conventions |
 
