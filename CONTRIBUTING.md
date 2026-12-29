@@ -47,7 +47,7 @@ cargo deny check        # security advisories, licenses, sources (deny.toml)
 cargo machete           # unused dependencies
 ```
 
-CI also builds with the minimum supported Rust version (`rust-version` in `Cargo.toml`) and checks the names of the branch, the pull request title and the commit subjects (`.github/scripts/check-pr-formalities.sh`).
+CI also builds with the minimum supported Rust version (`rust-version` in `Cargo.toml`) and checks the names of the branch, the pull request title and the commit subjects (`.github/scripts/check-pr-formalities.sh`, tested by `test-check-pr-formalities.sh` in the same folder).
 
 For changes to networking or the protocol, also run the real binaries:
 

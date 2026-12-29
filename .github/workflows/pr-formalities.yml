@@ -18,6 +18,8 @@ jobs:
       - uses: actions/checkout@v4
         with:
           fetch-depth: 0
+      - name: Test the check itself
+        run: .github/scripts/test-check-pr-formalities.sh
       - name: Check
         # Values controlled by the pull request author are passed through
         # the environment, never interpolated into the script.
