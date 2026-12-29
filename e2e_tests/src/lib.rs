@@ -35,7 +35,10 @@ use std::{
 
 use anyhow::{Context, Result};
 use ed25519_dalek::{SigningKey, VerifyingKey, pkcs8::DecodePrivateKey};
-use shared::protocol::{Protocol, ProxyConfigRequest};
+use shared::{
+    protocol::{Protocol, ProxyConfigRequest},
+    server_name::ServerName,
+};
 use srp_gateway::Gateway;
 use srp_proxy::{ProxyOptions, run_proxy};
 use tokio::{
@@ -161,6 +164,8 @@ pub struct ProxySpec {
     pub protocol: Protocol,
     pub app: SocketAddr,
     pub expose_port: u16,
+    /// Share the port under these names. Defaults to the whole port.
+    pub server_names: Vec<ServerName>,
     /// The gateway key the proxy trusts. Defaults to the test gateway's.
     pub gateway_key: VerifyingKey,
 }
@@ -173,6 +178,7 @@ impl ProxySpec {
             protocol,
             app,
             expose_port: free_port(protocol),
+            server_names: vec![],
             gateway_key: gateway_key(),
         }
     }
@@ -193,6 +199,7 @@ pub fn spawn_proxy(
             expose_addr: LOCALHOST,
             expose_port: spec.expose_port,
             protocol: spec.protocol,
+            server_names: spec.server_names.clone(),
         },
     };
     tokio::spawn(async move { Ok(run_proxy(options, shutdown).await?) })

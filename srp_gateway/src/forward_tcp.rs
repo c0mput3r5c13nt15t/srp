@@ -23,21 +23,55 @@ use anyhow::Result;
 use log::{debug, error, info};
 use quinn::Connection;
 use shared::tcp_relay;
-use std::time::Duration;
+use std::{io, net::SocketAddr, time::Duration};
 use tokio::{
     net::{TcpListener, TcpStream},
     task::JoinSet,
 };
 use tokio_util::sync::CancellationToken;
 
+use crate::shared_port::SharedPortClients;
+
 /// Pause after a failed `accept`. The usual cause is that the process has no
 /// file descriptors left. The waiting client stays in the queue, so an
 /// immediate retry would fail again and spin (BUG-19).
 const ACCEPT_RETRY_DELAY: Duration = Duration::from_secs(1);
 
-pub async fn forward_tcp(
+/// A client that wants to reach the application.
+pub(crate) struct TcpClient {
+    pub stream: TcpStream,
+    pub peer: SocketAddr,
+    /// Bytes already read from `stream`.
+    pub received: Vec<u8>,
+}
+
+/// Where a proxy's clients come from.
+pub(crate) enum TcpClients {
+    /// Everyone who connects to the port.
+    WholePort(TcpListener),
+    /// Those who ask for one of the proxy's server names.
+    SharedPort(SharedPortClients),
+}
+
+impl TcpClients {
+    async fn accept(&mut self) -> io::Result<TcpClient> {
+        match self {
+            Self::WholePort(listener) => {
+                let (stream, peer) = listener.accept().await?;
+                Ok(TcpClient {
+                    stream,
+                    peer,
+                    received: Vec::new(),
+                })
+            }
+            Self::SharedPort(clients) => clients.accept().await,
+        }
+    }
+}
+
+pub(crate) async fn forward_tcp(
     connection: Connection,
-    listener: TcpListener,
+    mut clients: TcpClients,
     shutdown: CancellationToken,
 ) -> Result<()> {
     let mut tasks = JoinSet::new();
@@ -55,8 +89,8 @@ pub async fn forward_tcp(
                 break;
             }
 
-            accept = listener.accept() => {
-                let (client, peer) = match accept {
+            accept = clients.accept() => {
+                let client = match accept {
                     Ok(v) => v,
                     Err(e) => {
                         error!("[tcp] accept error, retrying in {ACCEPT_RETRY_DELAY:?}: {e}");
@@ -68,6 +102,7 @@ pub async fn forward_tcp(
                         continue;
                     }
                 };
+                let peer = client.peer;
                 debug!("[tcp] client {peer} connected");
                 let connection = connection.clone();
                 tasks.spawn(async move {
@@ -87,6 +122,8 @@ pub async fn forward_tcp(
         }
     }
 
+    // Free the port (or the server names) before the last connections end.
+    drop(clients);
     while let Some(res) = tasks.join_next().await {
         if let Err(e) = res {
             error!("[tcp] task join error: {e:?}");
@@ -97,9 +134,9 @@ pub async fn forward_tcp(
 }
 
 /// Forward one client connection over its own QUIC stream.
-async fn tunnel_client(connection: Connection, client: TcpStream) -> Result<()> {
+async fn tunnel_client(connection: Connection, client: TcpClient) -> Result<()> {
     let (mut send, recv) = connection.open_bi().await?;
     tcp_relay::announce(&mut send).await?;
-    tcp_relay::relay(client, send, recv).await?;
+    tcp_relay::relay_after(&client.received, client.stream, send, recv).await?;
     Ok(())
 }

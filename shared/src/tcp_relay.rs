@@ -71,7 +71,14 @@ pub async fn expect_announcement(recv: &mut RecvStream) -> Result<(), RelayError
 /// side (BUG-3). An error in either direction aborts both, and the abort is
 /// passed on as a reset: a truncated transfer must not look like a complete
 /// one (BUG-20).
-pub async fn relay(
+pub async fn relay(tcp: TcpStream, send: SendStream, recv: RecvStream) -> Result<(), RelayError> {
+    relay_after(&[], tcp, send, recv).await
+}
+
+/// Like [`relay`], for a connection from which `received` has already been
+/// read. Sends these bytes into the tunnel first.
+pub async fn relay_after(
+    received: &[u8],
     mut tcp: TcpStream,
     mut send: SendStream,
     mut recv: RecvStream,
@@ -79,6 +86,7 @@ pub async fn relay(
     let (mut tcp_read, mut tcp_write) = tcp.split();
 
     let tcp_to_tunnel = async {
+        AsyncWriteExt::write_all(&mut send, received).await?;
         tokio::io::copy(&mut tcp_read, &mut send).await?;
         send.finish()?;
         Ok::<_, RelayError>(())
