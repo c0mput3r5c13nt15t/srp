@@ -21,6 +21,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 #### Could have
 + Automatic TLS certificates (letsencrypt certbot)
 + IDS/IPS integration
++ Several HTTPS services on one port (SNI routing)
 #### Won't have
 + Client application
 + Authentication of users at the gateway (chapter 9, decision 11)
@@ -66,6 +67,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Run as systemd service | Should | ✅ [Guide](../user/systemd.md) with unit files |
 | Docker images | Could | ✅ Published on `ghcr.io` for every version |
 | Automatic deployment (Ansible) | Could | ✅ [Playbook](../user/ansible.md) for gateway and proxies |
+| Several HTTPS services on one port | Could | ✅ After v1.0 (#45): SNI routing (chapter 9, decision 12) |
 | Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state (SEC-4, SEC-6) |
 | Automatic TLS certificates, IDS/IPS | Could | ❌ Not planned for v1 |
 

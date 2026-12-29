@@ -74,3 +74,24 @@ The system is not limited to HTTP-style traffic. It supports both stream-based a
 **Decision:** SRP authenticates gateway and proxies, but not the users of a service. A client application is out of scope for v1 (chapter 1), and a login at the gateway would contradict decision 3, because the gateway would have to understand the application's protocol.
 
 **Consequences:** every exposed port is public. A service that must be restricted needs its own login, or a tool such as an authenticating web server next to it. The proposal's requirement is met only for proxies.
+
+## Decision 12: route by TLS server name on shared ports
+
+**Context:** every proxy needed a public port of its own, but browsers expect every HTTPS service on port 443 (#45). A web server behind a single proxy can distribute the requests, but only if all services are in the same network. The gateway must stay transparent (decision 3) and must not hold certificates.
+
+**Decision:** a proxy can register `server_names` for a TCP port. Proxies that do so share the port, and the gateway chooses between them by the server name (SNI) in the client's TLS `ClientHello`. It parses the message with `rustls`, which is already part of the gateway, instead of a parser of our own, because this is untrusted input on a public port. It forwards the message unchanged. Names are configured explicitly (decision 4), and the gateway can limit them per proxy with `allowed_server_names`.
+
+**Consequences:**
+
+- TLS stays end-to-end. The gateway learns the name of the requested service, which anyone on the network path can read as well.
+- Ports without `server_names` work as before, and their traffic remains unread.
+- Only TLS over TCP can be shared. We decided against routing plain HTTP by its `Host` header, since that would be application-layer logic.
+- The message to the gateway has a new optional field. A proxy without `server_names` works with a gateway of version 1.0 and vice versa. A gateway of version 1.0 ignores the field, so it has to be updated first.
+
+## Decision 13: no fallback for Encrypted Client Hello
+
+**Context:** with Encrypted Client Hello (ECH, RFC 9849), a client encrypts the server name, and the gateway sees only a public name. As a fallback, the gateway could ask every proxy whether it is responsible for a client and remember the answer ("responsibility-based routing", #47).
+
+**Decision:** we do not build this fallback, and document how operators deal with ECH instead ([user guide](../user/sni-routing.md#encrypted-client-hello-ech)). ECH is under their control: clients use it only for domains whose owner has published an ECH key, normally in DNS. Operators can leave it off, or give each proxy its own public name and route by that.
+
+**Consequences:** no additional protocol between gateway and proxies. The fallback would also have had disadvantages: the proxy cannot decrypt the name either, so it would have to try the connection with its application. Each new client would be shown to every proxy, against the trust boundary (decision 1), and would wait for the answers. An operator who enables ECH with one public name for services behind different proxies cannot use SNI routing for them.
