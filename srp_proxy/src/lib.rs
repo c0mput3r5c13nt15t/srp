@@ -152,28 +152,41 @@ pub async fn run_proxy(
     options: ProxyOptions,
     shutdown: CancellationToken,
 ) -> Result<(), ProxyError> {
+    let mut tunnel = None;
     let setup = async {
-        let (endpoint, connection) = connect(options.gateway, &options.gateway_key).await?;
+        let (_, connection) = tunnel.insert(connect(options.gateway, &options.gateway_key).await?);
 
-        authenticate_to_gateway(&connection, &options.signing_key, &options.name).await?;
+        authenticate_to_gateway(connection, &options.signing_key, &options.name).await?;
         info!("successfully authenticated to gateway");
 
         info!("configuring gateway via config request");
-        configure_gateway(&connection, &options.request).await?;
+        configure_gateway(connection, &options.request).await?;
         info!("gateway configuration succeeded");
-        Ok::<_, ProxyError>((endpoint, connection))
+        Ok::<_, ProxyError>(())
     };
 
     // Connecting to an unreachable gateway only times out after the QUIC
     // idle timeout (30 s): don't make a shutdown wait for that (BUG-17).
-    // Dropping `setup` closes the connection if there is one.
-    let (endpoint, connection) = tokio::select! {
-        _ = shutdown.cancelled() => {
-            info!("shutdown before the tunnel was established");
-            return Ok(());
+    let stopped = tokio::select! {
+        _ = shutdown.cancelled() => true,
+        res = setup => {
+            res?;
+            false
         }
-        res = setup => res?,
     };
+    let Some((endpoint, connection)) = tunnel else {
+        info!("shutdown before the gateway was reached");
+        return Ok(());
+    };
+    if stopped {
+        info!("shutdown before the tunnel was established");
+        // The gateway may already have opened the port. Tell it before the
+        // process exits, otherwise it keeps the port until the connection
+        // times out, and a restarted proxy is rejected (BUG-23).
+        connection.close(0u32.into(), b"shutdown");
+        endpoint.wait_idle().await;
+        return Ok(());
+    }
 
     tokio::select! {
         _ = shutdown.cancelled() => {
@@ -332,6 +345,8 @@ pub(crate) fn crypto_provider() -> rustls::crypto::CryptoProvider {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use rcgen::{CertificateParams, KeyPair, PKCS_ED25519};
+    use rustls::pki_types::PrivatePkcs8KeyDer;
 
     #[test]
     fn binds_to_any_interface_in_the_gateways_address_family() {
@@ -347,5 +362,66 @@ mod tests {
             local_bind_addr("[2001:db8::1]:7000".parse().unwrap()),
             "[::]:0".parse().unwrap()
         );
+    }
+
+    /// A gateway that accepts the connection and then never answers.
+    fn silent_gateway() -> (Endpoint, VerifyingKey) {
+        let _ = crypto_provider().install_default();
+        let key = KeyPair::generate_for(&PKCS_ED25519).unwrap();
+        let cert = CertificateParams::new(vec!["localhost".into()])
+            .unwrap()
+            .self_signed(&key)
+            .unwrap();
+        let config = quinn::ServerConfig::with_single_cert(
+            vec![cert.into()],
+            PrivatePkcs8KeyDer::from(key.serialize_der()).into(),
+        )
+        .unwrap();
+        let endpoint = Endpoint::server(config, "127.0.0.1:0".parse().unwrap()).unwrap();
+        let public_key = VerifyingKey::from_public_key_pem(&key.public_key_pem()).unwrap();
+        (endpoint, public_key)
+    }
+
+    #[tokio::test]
+    async fn the_gateway_learns_about_a_shutdown_during_the_handshake() {
+        // BUG-23
+        let (gateway, gateway_key) = silent_gateway();
+        let options = ProxyOptions {
+            name: "web".into(),
+            signing_key: SigningKey::from_bytes(&[1; 32]),
+            gateway: gateway.local_addr().unwrap(),
+            gateway_key,
+            app: "127.0.0.1:9".parse().unwrap(),
+            request: ProxyConfigRequest {
+                expose_addr: Ipv4Addr::LOCALHOST,
+                expose_port: 8080,
+                protocol: Protocol::Tcp,
+            },
+        };
+        let shutdown = CancellationToken::new();
+        let stop = shutdown.clone();
+        // With a runtime of its own, the proxy cannot send anything after
+        // `run_proxy` has returned, as if the process had exited.
+        let proxy = std::thread::spawn(move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .unwrap()
+                .block_on(run_proxy(options, stop))
+        });
+
+        let connection = gateway.accept().await.unwrap().await.unwrap();
+        // The proxy has started to authenticate.
+        let _stream = connection.accept_bi().await.unwrap();
+        shutdown.cancel();
+
+        let reason = tokio::time::timeout(Duration::from_secs(5), connection.closed())
+            .await
+            .expect("the gateway was not told that the proxy has stopped");
+        assert!(
+            matches!(reason, ConnectionError::ApplicationClosed(_)),
+            "{reason}"
+        );
+        proxy.join().unwrap().unwrap();
     }
 }

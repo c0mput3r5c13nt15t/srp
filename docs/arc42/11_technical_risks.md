@@ -61,6 +61,7 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | BUG-19 | P1 | When file descriptors ran out, the gateway retried `accept` without a pause: one CPU core at 100 % and about 40 MB of log in 3 s. | Pause of 1 s after a failed `accept`. Checked by `testing/netns-e2e.sh`. |
 | BUG-20 | P1 | A connection reset reached the other side as a normal end, so a truncated transfer looked complete. | Resets are passed on. Tests `tcp_reset_by_*`. |
 | BUG-21 | P3 | A lasting error on a UDP socket would have been retried without a pause. Found by reading the code, not observed. | Pause of 100 ms. |
+| BUG-23 | P2 | A proxy that was stopped while it was still connecting exited without telling the gateway. If the gateway had already opened the port, it kept it for up to 30 s and rejected the restarted proxy with "Address already in use". | The proxy closes the connection and waits until this is sent. Test `the_gateway_learns_about_a_shutdown_during_the_handshake`. |
 
 ### Performance and technical debt
 
