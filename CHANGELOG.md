@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Gateway and proxy of the same version always work together.
 
+## Unreleased
+
+- Fixed: a proxy that was stopped while connecting could block its own restart for up to 30 s, because the gateway kept its port.
+
 ## 1.1.0
 
 - Several HTTPS services can share one port: the gateway picks the proxy by the server name (SNI). New options `server_names` (proxy) and `allowed_server_names` (gateway), see the [user guide](docs/user/sni-routing.md). Update the gateway before you use `server_names`.
