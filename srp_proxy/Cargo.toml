@@ -19,3 +19,6 @@ rustls.workspace = true
 tokio.workspace = true
 thiserror.workspace = true
 tokio-util.workspace = true
+
+[dev-dependencies]
+rcgen.workspace = true

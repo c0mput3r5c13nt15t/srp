@@ -8,6 +8,7 @@ Versions follow [Semantic Versioning](https://semver.org). Gateway and proxy of 
 
 - UDP datagrams of any size are forwarded. Until now, those above about 1,400 bytes were dropped (BUG-7).
 - Guide, Ansible role and automatic test for [VPN access with WireGuard](docs/user/wireguard.md).
+- Fixed: a proxy that was stopped while connecting could block its own restart for up to 30 s, because the gateway kept its port.
 
 ## 1.1.0
 
