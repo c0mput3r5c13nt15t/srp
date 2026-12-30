@@ -34,4 +34,4 @@ The architecture is shaped by the requirement to expose self-hosted services sec
   - gateway: public relay and forwarding
   - proxy: private-side connector to the service
 - The design favors explicit configuration over complex dynamic service discovery.
-- The solution is intentionally focused on transparent service exposure rather than general-purpose application routing.
+- The solution is intentionally focused on transparent service exposure rather than general-purpose application routing. The only routing criterion besides the port is the TLS server name (chapter 9, decision 12).

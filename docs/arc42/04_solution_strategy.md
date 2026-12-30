@@ -38,6 +38,7 @@ The system relies on explicit configuration rather than dynamic discovery. Each 
 - target application address and port
 - public exposure address and port
 - protocol
+- optionally, the TLS server names for which it receives clients on a shared port
 
 This keeps the architecture understandable and easy to debug.
 
