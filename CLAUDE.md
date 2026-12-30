@@ -94,8 +94,8 @@ Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D
 ## Code map
 
 See [arc42 ch. 5](docs/arc42/05_building_block_view.md) for the building blocks and the role of each module. In short:
-`shared::{protocol, datagram, client_table, tcp_relay, config, cli, logging, healthchecks, traffic, syslog, service, server_name}`,
-`srp_gateway::{lib (Gateway), auth, permissions, shared_port, client_hello, endpoint, forward_tcp, forward_udp}`,
+`shared::{protocol, datagram, client_table, tcp_relay, config, cli, logging, healthchecks, traffic, syslog, service, server_name, quic, tasks}`,
+`srp_gateway::{lib (Gateway), session, handshake, exposure, auth, permissions, shared_port, client_hello, endpoint, forward_tcp, forward_udp}`,
 `srp_proxy::{lib (run_proxy, ProxyOptions), gateway_verification, forward_tcp, forward_udp}`.
 Each `main.rs` only loads the config and calls `shared::service::run`.
 
@@ -112,7 +112,8 @@ Defined once in `shared::protocol` (the module docs describe the handshake); arc
 - **License header**: every `.rs` file starts with the AGPL-3.0 header block ("SRP - Secure Reverse Proxy, Copyright (C) 2026 SRP Team"). Add it to new files.
 - **Errors**: libraries (`shared`, `srp_gateway`, `srp_proxy` `lib.rs`) return typed `thiserror` enums (`ProtocolError`, `ConfigError`, `GatewayError`, `AuthError`, `ProxyError`). `anyhow` is only used in `main.rs` and, for now, inside the forwarding loops. No `unwrap()`/`expect()` on runtime input. Format error chains with `shared::service::error_chain`.
 - **Async and shutdown**: tokio. Shutdown goes through a `CancellationToken` that is passed down and checked in `tokio::select!` loops. Child tasks run in a `JoinSet` that is drained on exit. New long-running loops must follow the same pattern.
-- **Logging**: the `log` macros (`error!/warn!/info!/debug!`). Do not use `println!`.
+- **Logging**: the `log` macros (`error!/warn!/info!/debug!`). Do not use `println!`. Messages start in lower case.
+- **Lints**: `[workspace.lints]` in the root `Cargo.toml` applies to all crates except `e2e_tests`. Fix a warning instead of allowing it.
 - **Config**: TOML, deserialized into the structs in `shared/src/config.rs`. When you add a config field, update the examples in `examples/`, `testing/` and `deploy/docker/`, ch. 7 "Configuration model" and [docs/user/configuration.md](docs/user/configuration.md).
 - **Dependencies**: declare versions only in `[workspace.dependencies]` in the root `Cargo.toml`. In crates, use `foo.workspace = true`.
 - **Known open issues** are marked in the code with `TODO(<ID>)`, using the ID from ch. 11.

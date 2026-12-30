@@ -25,7 +25,7 @@ use log::info;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    config::{self, Healthcheck, SyslogSettings},
+    config::{self, HealthchecksSettings, SyslogSettings},
     healthchecks::{self, Ping},
     syslog::Syslog,
 };
@@ -42,7 +42,7 @@ use crate::{
 /// `srp_{name}`). Without `syslog` settings, it discards all events.
 pub async fn run<F, Fut, E>(
     name: &str,
-    healthchecks: Option<Healthcheck>,
+    healthchecks: Option<HealthchecksSettings>,
     syslog: Option<SyslogSettings>,
     service: F,
 ) -> Result<(), E>
@@ -61,9 +61,9 @@ where
         on_signal.cancel();
     });
 
-    let hc_client = healthchecks::client_build();
+    let http_client = healthchecks::build_client();
     let heartbeat =
-        healthchecks::spawn_heartbeat(hc_client.clone(), healthchecks.clone(), shutdown.clone());
+        healthchecks::spawn_heartbeat(http_client.clone(), healthchecks.clone(), shutdown.clone());
 
     let (syslog, syslog_task) = match syslog {
         Some(settings) => {
@@ -86,7 +86,7 @@ where
         Ok(()) => (Ping::Log, format!("{name} stopped")),
         Err(e) => (Ping::Fail, format!("{name} failed: {}", error_chain(e))),
     };
-    healthchecks::ping(&hc_client, healthchecks.as_ref(), kind, Some(&msg)).await;
+    healthchecks::ping(&http_client, healthchecks.as_ref(), kind, Some(&msg)).await;
 
     result
 }
