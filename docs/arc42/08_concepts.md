@@ -55,4 +55,17 @@ Explicit TOML files, one per component (chapter 9, decision 4). Relative paths i
 
 Known bugs are documented as tests marked `#[ignore = "<ID>"]` until they are fixed.
 
-Static checks in CI (`.github/workflows/`): `rustfmt`, `clippy -D warnings`, rustdoc warnings, `shellcheck`, `cargo deny` (security advisories, licenses, crate sources; `deny.toml`), `cargo machete` (unused dependencies), a build with the minimum supported Rust version, and naming checks for pull requests (branch, title, commit subjects; the check script has its own tests).
+Static checks in CI (`.github/workflows/`): `rustfmt`, `clippy -D warnings` (with the stricter rules from section 8.8), rustdoc warnings, `shellcheck`, `cargo deny` (security advisories, licenses, crate sources; `deny.toml`), `cargo machete` (unused dependencies), a build with the minimum supported Rust version, and naming checks for pull requests (branch, title, commit subjects; the check script has its own tests).
+
+## 8.8 Code conventions
+
+The same things look the same in every crate. Where a tool can check a rule, CI does.
+
+| Rule | Checked by |
+|---|---|
+| One module, one responsibility, described in its first doc comment. Code that both sides need is in `shared`. | review |
+| Names say what a thing is, with the terms of the glossary. Structs for config sections end in `Settings`, error enums in `Error`. Durations are of type `Duration`, without a unit in the name. | review |
+| No `unwrap()` outside tests, no output with `println!` | clippy: `unwrap_used`, `print_stdout`, `print_stderr` |
+| Uniform style of format strings, closures, `Self` and semicolons | clippy: the other rules in `[workspace.lints]` of the root `Cargo.toml` |
+| Formatting | `rustfmt` with its defaults |
+| Log messages start in lower case, like error messages, because they are often joined to a chain. `info` reports state changes, `debug` single steps. | review |

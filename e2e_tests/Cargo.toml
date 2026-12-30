@@ -8,6 +8,9 @@ rust-version.workspace = true
 license.workspace = true
 repository.workspace = true
 
+# Not the workspace lints: tests may use `unwrap`.
+[lints]
+
 [dependencies]
 shared.workspace = true
 srp_gateway.workspace = true

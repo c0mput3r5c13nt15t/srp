@@ -23,7 +23,7 @@ use anyhow::Result;
 use log::{debug, error, info};
 use quinn::Connection;
 use shared::{
-    tcp_relay,
+    tasks, tcp_relay,
     traffic::{Flow, FlowResult, TunnelMonitor},
 };
 use std::{io, net::SocketAddr, sync::Arc, time::Duration};
@@ -119,21 +119,13 @@ pub(crate) async fn forward_tcp(
 
             // Reap finished connections, otherwise their results pile up
             // in the JoinSet for as long as the tunnel lives (BUG-15).
-            Some(res) = tasks.join_next(), if !tasks.is_empty() => {
-                if let Err(e) = res {
-                    error!("[tcp] task join error: {e:?}");
-                }
-            }
+            Some(result) = tasks.join_next() => tasks::log_panic(result),
         }
     }
 
     // Free the port (or the server names) before the last connections end.
     drop(clients);
-    while let Some(res) = tasks.join_next().await {
-        if let Err(e) = res {
-            error!("[tcp] task join error: {e:?}");
-        }
-    }
+    tasks::drain(tasks).await;
 
     Ok(())
 }

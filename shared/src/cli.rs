@@ -19,6 +19,7 @@
 //! Command line interface shared by `srp_gateway` and `srp_proxy`.
 
 use clap::{CommandFactory, FromArgMatches, Parser};
+use log::LevelFilter;
 
 #[derive(Parser, Debug)]
 #[command(name = "srp")]
@@ -66,6 +67,20 @@ impl Args {
         let matches = Self::command().name(binary).get_matches();
         Self::from_arg_matches(&matches).unwrap_or_else(|e| e.exit())
     }
+
+    /// What to log to stdout. At most one of the flags is set, because the
+    /// parser rejects combinations.
+    pub fn log_level(&self) -> LevelFilter {
+        if self.quiet {
+            LevelFilter::Error
+        } else if self.verbose {
+            LevelFilter::Info
+        } else if self.debug {
+            LevelFilter::Debug
+        } else {
+            LevelFilter::Warn
+        }
+    }
 }
 
 #[cfg(test)]
@@ -91,6 +106,19 @@ mod tests {
             error.to_string(),
             format!("srp_gateway {}\n", env!("CARGO_PKG_VERSION"))
         );
+    }
+
+    #[test]
+    fn log_level_follows_the_flags() {
+        let level = |flags: &[&str]| {
+            Args::try_parse_from(["srp", "-c", "x.toml"].iter().chain(flags))
+                .unwrap()
+                .log_level()
+        };
+        assert_eq!(level(&[]), LevelFilter::Warn);
+        assert_eq!(level(&["-q"]), LevelFilter::Error);
+        assert_eq!(level(&["-v"]), LevelFilter::Info);
+        assert_eq!(level(&["-d"]), LevelFilter::Debug);
     }
 
     #[test]

@@ -26,9 +26,11 @@ pub mod fragmentation;
 pub mod healthchecks;
 pub mod logging;
 pub mod protocol;
+pub mod quic;
 pub mod server_name;
 pub mod service;
 pub mod syslog;
+pub mod tasks;
 pub mod tcp_relay;
 pub mod traffic;
 
