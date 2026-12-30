@@ -1,6 +1,6 @@
 # Benchmark
 
-SRP forwards 3.7 Gbit/s of downloads and 2.5 Gbit/s of uploads over TCP on a small server. Downloads are as fast as with rathole with encryption and reach 85 % of frp; uploads reach 79 % and 61 %. SRP adds about 0.1 ms to a round trip, less than frp.
+SRP forwards 3.7 Gbit/s of downloads and 2.5 Gbit/s of uploads over TCP on a small server, and 7.2 and 5.2 Gbit/s on a current laptop. Downloads are at least as fast as with rathole with encryption and reach 85 to 100 % of frp. Uploads reach 79 to 90 % of rathole and 61 to 71 % of frp. SRP adds about 0.1 ms or less to a round trip, less than frp.
 
 ## Small server
 
@@ -16,17 +16,17 @@ Measured on 30 December 2026 on a virtual machine with 4 cores (Intel Xeon, 2.6 
 
 Compared with version 1.1.0 on the same machine, downloads are about 80 % and uploads about 10 % faster. [arc42 chapter 9](arc42/09_architecture_decisions.md), decision 17, describes what we tried, what helped and what did not.
 
-## Laptop (version 1.0.0)
+## Laptop
 
-| | Upload (Gbit/s) | min to max | Round trip (µs) |
+| | Download (Gbit/s) | Upload (Gbit/s) | Round trip (µs) |
 |---|---|---|---|
-| Direct, without a tunnel | 36.97 | 34.95 to 37.09 | 15 |
-| **SRP** | **5.31** | 5.29 to 5.38 | **60** |
-| rathole 0.5.0, not encrypted | 12.67 | 8.60 to 14.79 | 48 |
-| rathole 0.5.0, noise encryption | 5.66 | 5.37 to 5.76 | 56 |
-| frp 0.65.0, TLS (default) | 7.00 | 6.90 to 7.47 | 76 |
+| Direct, without a tunnel | 35.83 (35.82 to 36.85) | 36.93 (36.58 to 37.45) | 16 |
+| **SRP** | **7.18** (7.14 to 7.30) | **5.18** (5.08 to 5.29) | **56** |
+| rathole 0.5.0, not encrypted | 16.10 (14.97 to 16.49) | 11.08 (11.05 to 11.81) | 48 |
+| rathole 0.5.0, noise encryption | 5.84 (5.80 to 5.86) | 5.73 (5.65 to 5.75) | 56 |
+| frp 0.65.0, TLS (default) | 7.19 (6.19 to 7.50) | 7.33 (7.27 to 7.54) | 75 |
 
-Measured with the same script (`testing/benchmark.py`) on 29 December 2026 on a laptop with an AMD Ryzen 7 255 and EndeavourOS, before the improvements in version 1.2.0. Downloads were not measured.
+Measured on 30 December 2026 with version 1.2.0 before its release, on a laptop with an AMD Ryzen 7 255 and EndeavourOS, with three runs of 4 seconds. Uploads did not get faster here: version 1.0.0 reached 5.31 Gbit/s the day before. Downloads were not measured then.
 
 ## What the numbers mean
 

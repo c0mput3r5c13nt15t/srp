@@ -162,7 +162,7 @@ The limit is lower on narrow paths (1,311 bytes at an MTU of 1,400). It also fal
 | Release builds are optimised across crates (`lto = "fat"`, `codegen-units = 1`). | Downloads + 9 %, uploads + 7 %, programs about 25 % smaller. `lto = "thin"` gave about half the total gain for downloads. |
 | TCP data is copied in chunks of 32 KiB instead of 8 KiB. | Downloads + 11 %, uploads unchanged. |
 
-Together, downloads rose from 2.38 to 4.26 Gbit/s and uploads from 2.30 to 2.52 Gbit/s, and CPU time per downloaded byte fell by almost half (medians of 6 alternating runs). In all measurements, single runs differed by 10 to 20 %.
+Together, downloads rose from 2.38 to 4.26 Gbit/s and uploads from 2.30 to 2.52 Gbit/s, and CPU time per downloaded byte fell by almost half (medians of 6 alternating runs). In all measurements, single runs differed by 10 to 20 %. On a laptop, downloads now match frp, but uploads did not get faster ([benchmark](../benchmark.md)).
 
 | Not adopted | Result | Reason |
 |---|---|---|
