@@ -12,6 +12,7 @@ Client ──TCP/UDP──▶ Gateway ◀══QUIC tunnel══▶ Proxy ──
 - [Installation](user/installation.md)
 - [Deployment guide](user/deployment.md): from zero to a public service, step by step
 - [Configuration reference](user/configuration.md)
+- [Several HTTPS services on one port](user/sni-routing.md)
 - [Authentication and keys](user/authentication.md)
 - [Monitoring traffic with syslog](user/monitoring.md)
 - [Running with systemd](user/systemd.md)

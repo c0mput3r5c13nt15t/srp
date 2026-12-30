@@ -52,6 +52,8 @@ This is the baseline model for exposing a service behind NAT.
 
 Multiple services can be exposed by running multiple proxies or by assigning multiple public ports. The architecture supports this as long as ports and exposure configuration remain explicit.
 
+HTTPS services can also share one public port, usually 443. Each proxy then names the host names of its service, and the gateway tells the clients apart by SNI. The services can be in different private networks. See the [user guide](../user/sni-routing.md).
+
 ### UDP deployment
 
 The same topology can be used for UDP services, with the gateway binding a public UDP socket and relaying datagrams to the local application.
@@ -65,7 +67,8 @@ Both components are configured via TOML files. The configuration defines:
 - keys: each side has its own private key and knows the public key of the other side
 - local application target
 - public exposure target
-- optionally, which ports each proxy may expose
+- optionally, the server names for which a proxy receives clients on a shared port
+- optionally, which ports and server names each proxy may expose
 - protocol type
 - optionally, a syslog server for events about the forwarded traffic
 

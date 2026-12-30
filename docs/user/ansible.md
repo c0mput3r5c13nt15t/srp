@@ -40,6 +40,7 @@ Each entry in `srp_services` becomes one proxy (`srp_proxy@<name>`):
 | `expose_port` | yes | Port to open on the gateway. The gateway allows this proxy no other port. |
 | `expose_addr` | no (`0.0.0.0`) | Address to open on the gateway |
 | `protocol` | yes | `tcp` or `udp` |
+| `server_names` | no | List of host names. Services with the same `expose_port` then [share the port](sni-routing.md). The gateway allows this proxy no other names. |
 
 ## Changes and updates
 

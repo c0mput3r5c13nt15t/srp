@@ -38,6 +38,7 @@ async fn main() -> Result<()> {
                 settings.pubkeys,
             )?
             .with_allowed_ports(settings.allowed_ports)?
+            .with_allowed_server_names(settings.allowed_server_names)?
             .with_syslog(syslog)
             .run(shutdown)
             .await

@@ -10,9 +10,9 @@ Client ──TCP/UDP──▶ Gateway ◀══QUIC tunnel══▶ Proxy ──
          (internet)    (VPS)                   (private network)
 ```
 
-A client connects to the **exposed port** on the gateway. The gateway forwards the bytes unchanged through the **tunnel** (one QUIC connection per proxy) to the proxy, which passes them on to the application. The gateway never looks inside the traffic. If you want HTTPS, terminate TLS in your application or in a web server in front of it; the gateway only sees encrypted bytes.
+A client connects to the **exposed port** on the gateway. The gateway forwards the bytes unchanged through the **tunnel** (one QUIC connection per proxy) to the proxy, which passes them on to the application. If you want HTTPS, terminate TLS in your application or in a web server in front of it; the gateway only sees encrypted bytes.
 
-Each proxy exposes **one** port, for TCP or UDP. To expose several services, run one proxy per service. They can share a host and a gateway.
+Each proxy exposes **one** port, for TCP or UDP. To expose several services, run one proxy per service. They can share a host and a gateway, and HTTPS services can also [share a port](sni-routing.md).
 
 ## Contents
 
@@ -21,6 +21,7 @@ Each proxy exposes **one** port, for TCP or UDP. To expose several services, run
 | [Installation](installation.md) | Download or build the binaries, open the firewall |
 | [Deployment guide](deployment.md) | Step by step: gateway on a VPS, proxy at home, first test |
 | [Configuration reference](configuration.md) | Every option of the config files, command line flags, environment |
+| [Several HTTPS services on one port](sni-routing.md) | SNI routing, and what to do about Encrypted Client Hello |
 | [Authentication and keys](authentication.md) | Generate, install and rotate the proxy keys |
 | [Monitoring traffic](monitoring.md) | Events for a syslog server, examples for rsyslog and fail2ban |
 | [Running with systemd](systemd.md) | Unit files, restarts, logs |
@@ -54,7 +55,7 @@ The example configs also contain a `[healthchecks]` section with a placeholder U
 Know these before you rely on SRP (details in [arc42 chapter 11](../arc42/11_technical_risks.md)):
 
 - **Exposed ports are public.** SRP does not authenticate the users of your service. Use the login of the application, and treat it as if it were directly on the internet.
-- **A proxy may expose any port** on the gateway unless you limit it with [`allowed_ports`](configuration.md#gateway) (SEC-5).
+- **A proxy may expose any port** on the gateway unless you limit it with [`allowed_ports`](configuration.md#gateway) and `allowed_server_names` (SEC-5).
 - **UDP datagrams larger than roughly 1200 bytes are dropped** (BUG-7). The exact limit depends on the path MTU between gateway and proxy. Most games, DNS and VoIP stay below it.
 - **The proxy does not reconnect by itself** (BUG-8). It exits when the tunnel is lost; let systemd or Docker restart it (both guides configure that).
 - **IPv4 only** (TD-6). All addresses in the config files are IPv4 addresses, not host names.

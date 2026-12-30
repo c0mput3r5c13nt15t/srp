@@ -10,8 +10,8 @@ The most relevant runtime behavior is the establishment of a QUIC connection bet
 2. It connects to the gateway via QUIC and checks the gateway's key against its config. If the key differs, the proxy stops with an error and sends nothing about itself.
 3. It authenticates: it sends its name, the gateway answers with a random nonce, and the proxy signs the nonce together with a value derived from the TLS session (channel binding). The gateway checks the signature with the proxy's public key.
 4. It sends a config request describing the service to be exposed.
-5. The gateway checks that the proxy may expose this port (`allowed_ports`) and binds it (TCP or UDP).
-6. If that worked, it confirms and starts forwarding. Otherwise it answers with the reason (e.g. port not allowed or already in use) and closes the connection.
+5. The gateway checks that the proxy may expose this port (`allowed_ports`) and use these server names (`allowed_server_names`). It binds the port (TCP or UDP) or, if the request contains server names, joins the proxies that already share it.
+6. If that worked, it confirms and starts forwarding. Otherwise it answers with the reason (e.g. port not allowed, port or server name already in use) and closes the connection.
 7. If rejected, the proxy stops with an error. The whole handshake must finish within 10 seconds.
 
 This creates the runtime contract between gateway and proxy.
@@ -29,6 +29,28 @@ For TCP services:
 If one side ends its direction normally, the other side sees a normal end. If a connection is reset, or the proxy cannot reach the application, the other side sees a reset. A truncated transfer therefore never looks complete.
 
 This is suitable for typical web services and APIs.
+
+## TCP flow on a shared port (SNI routing)
+
+If proxies have configured `server_names`, step 3 of the TCP flow is preceded by the choice of the proxy:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as Gateway
+    participant P as Proxy "app"
+    participant A as Application
+    C->>G: TCP connection, TLS ClientHello (SNI: app.example.com)
+    G->>G: read the server name, find the proxy
+    G->>P: new QUIC stream: opening byte, then the ClientHello, unchanged
+    P->>A: TCP connection, ClientHello
+    A-->>C: TLS handshake and data, end-to-end (not readable for gateway and proxy)
+```
+
+- An exact name wins over a wildcard. The gateway asks no proxy; it only looks at the names the proxies have registered.
+- If no proxy has the name, or the client sent none, the gateway answers with the TLS alert `unrecognized_name` and closes the connection. Clients that do not speak TLS, or send no complete `ClientHello` within 10 s, are disconnected.
+- The port is opened for the first proxy and closed when the last one leaves. A proxy that leaves gives its names back; clients of the other proxies are not affected.
+- With Encrypted Client Hello, the gateway sees only the public name (chapter 9, decision 13).
 
 ## UDP flow
 

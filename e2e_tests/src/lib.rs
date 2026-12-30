@@ -37,6 +37,7 @@ use anyhow::{Context, Result};
 use ed25519_dalek::{SigningKey, VerifyingKey, pkcs8::DecodePrivateKey};
 use shared::{
     protocol::{Protocol, ProxyConfigRequest},
+    server_name::ServerName,
     syslog::{Syslog, SyslogTask},
 };
 use srp_gateway::Gateway;
@@ -164,6 +165,8 @@ pub struct ProxySpec {
     pub protocol: Protocol,
     pub app: SocketAddr,
     pub expose_port: u16,
+    /// Share the port under these names. Defaults to the whole port.
+    pub server_names: Vec<ServerName>,
     /// The gateway key the proxy trusts. Defaults to the test gateway's.
     pub gateway_key: VerifyingKey,
     /// Defaults to none.
@@ -178,6 +181,7 @@ impl ProxySpec {
             protocol,
             app,
             expose_port: free_port(protocol),
+            server_names: vec![],
             gateway_key: gateway_key(),
             syslog: Syslog::default(),
         }
@@ -199,6 +203,7 @@ pub fn spawn_proxy(
             expose_addr: LOCALHOST,
             expose_port: spec.expose_port,
             protocol: spec.protocol,
+            server_names: spec.server_names.clone(),
         },
         syslog: spec.syslog.clone(),
     };

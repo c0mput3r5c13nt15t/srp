@@ -1,0 +1,18 @@
+# Shares port 8443 with the other proxy-tls-*.toml (SNI routing). Used by
+# testing/netns-e2e.sh only.
+[proxy]
+name = "tcp_proxy"
+gateway_addr = "172.25.0.2"
+gateway_port = 7000
+gateway_pubkey = "./examples/keys/sample_pubkey_gateway.pem"
+app_addr = "172.26.0.4"
+app_port = 8444
+expose_addr = "0.0.0.0"
+expose_port = 8443
+protocol = "tcp"
+server_names = ["www.example.com"]
+private_key = "./examples/keys/sample_privkey_tcp.pem"
+
+[syslog]
+server = "172.25.0.9:5514"
+transport = "tcp"

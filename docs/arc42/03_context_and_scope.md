@@ -49,13 +49,14 @@ The project is designed for users who want to:
 - encrypted communication between gateway and proxy
 - TCP and UDP forwarding
 - explicit IP/port mapping
+- several TLS services on one port, told apart by their configured server names (SNI)
 - configuration-driven deployment
 - transparent forwarding of traffic
 - reporting forwarded traffic (addresses, sizes, times) to a syslog server
 
 ## Out of scope
 
-- application-specific routing logic
+- application-specific routing logic, e.g. by HTTP path or header
 - user management and authentication of users (the application does that; chapter 9, decision 11)
 - multi-tenant cloud relay platform features
 - advanced service discovery

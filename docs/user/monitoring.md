@@ -49,6 +49,8 @@ Events are standard syslog messages (RFC 5424). The event name is the message id
 
 Text in double quotes may come from outside. SRP replaces control characters, quotes and backslashes in it with `?`, so it cannot fake other fields or events.
 
+On a port that several proxies share ([SNI routing](sni-routing.md)), a client that asks for an unknown server name reaches no proxy and causes no `FLOW` event. The gateway's log shows it at debug level. For all others, `proxy` names the service, and `duration_ms` starts when the gateway has read the server name.
+
 ## How much is sent
 
 The defaults send one message per client connection, which is fine for most self-hosted services. For a busy web server you have two options:

@@ -20,7 +20,7 @@ flowchart LR
 
 | Building block | Responsibility |
 |---|---|
-| `srp_gateway` | Public relay. Accepts proxies over QUIC, authenticates them, binds the exposed port and forwards client traffic into the tunnel. |
+| `srp_gateway` | Public relay. Accepts proxies over QUIC, authenticates them, binds the exposed port (or shares it between proxies by TLS server name) and forwards client traffic into the tunnel. |
 | `srp_proxy` | Private-side component. Connects *out* to the gateway, authenticates, requests the exposure and forwards tunnelled traffic to the application. |
 | `shared` | Library used by both: control protocol, UDP framing, config files, CLI, logging, healthchecks, traffic accounting, syslog, service lifecycle. |
 | `e2e_tests` | Test-only crate. Runs gateway, proxy and an echo application in one process on 127.0.0.1 (harness: `e2e_tests/src/lib.rs`). |
@@ -46,8 +46,11 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 |---|---|
 | `lib.rs` | `Gateway::bind` / `local_addr` / `run`: accept loop. Per connection, `serve_proxy` runs the handshake (with timeout), binds the exposed TCP/UDP port before confirming it, and starts forwarding. `GatewayError`. |
 | `auth.rs` | Gateway side of the challenge-response authentication (Ed25519, bound to the TLS session). `KeyStore`: the proxies' public keys, loaded once at startup. `AuthError`, `KeyError`. |
+| `permissions.rs` | `Permissions`: which ports and server names each proxy may expose. |
+| `shared_port.rs` | `SharedPorts`: TCP ports that several proxies share. Accepts the clients, finds the proxy for their server name and hands them to its forwarding loop. |
+| `client_hello.rs` | Reads a client's TLS `ClientHello` and extracts the server name, with the parser of `rustls`. Keeps the bytes for the application. |
 | `endpoint.rs` | QUIC server endpoint: self-signed certificate for the gateway's permanent key, transport settings. |
-| `forward_tcp.rs` | Accepts client TCP connections and tunnels each over its own QUIC stream. |
+| `forward_tcp.rs` | `TcpClients`: a proxy's clients, from its own or a shared port. Tunnels each over its own QUIC stream. |
 | `forward_udp.rs` | `Clients`: maps client addresses to client ids and flows, with idle timeout and size limit; tunnels datagrams. |
 | `main.rs` | CLI → `GatewayConfig` → `shared::service::run(Gateway…)`. |
 
@@ -66,6 +69,7 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 | Module | Responsibility |
 |---|---|
 | `protocol` | Wire format of the control protocol: message types, one function per handshake step, the signed authentication message, `ProtocolError`. Generic over `AsyncRead`/`AsyncWrite`. |
+| `server_name` | `ServerName`: a validated host name or wildcard, and which names it covers. |
 | `datagram` | `encode`/`decode` of the UDP framing; limits for UDP client state. |
 | `client_table` | The UDP clients of a tunnel: forgets idle ones and, when full, the one silent for longest. |
 | `tcp_relay` | Forwards one TCP connection over one QUIC stream, used by both sides: opening byte, half-close, resets. `RelayError`. |

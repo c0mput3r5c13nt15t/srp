@@ -32,6 +32,18 @@ A standard (RFC 5424) for sending log messages to a central server.
 
 The public TCP or UDP port the gateway opens on behalf of a proxy (`expose_addr`/`expose_port` in the proxy config).
 
+## Shared port
+
+An exposed TCP port that several proxies use together. The gateway tells their clients apart by the server name.
+
+## Server name (SNI)
+
+The host name a TLS client sends unencrypted in its first message, the `ClientHello` (Server Name Indication). A proxy registers the names of its application with `server_names`.
+
+## Encrypted Client Hello (ECH)
+
+A TLS extension with which a client encrypts the server name. An observer, including the gateway, sees only the *public name* that the domain's owner has chosen.
+
 ## Proxy name
 
 The name a proxy authenticates with. The gateway maps it to the proxy's public key in `[gateway.pubkeys]`.

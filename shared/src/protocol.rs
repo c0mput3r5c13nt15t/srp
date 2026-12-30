@@ -41,6 +41,8 @@ use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
 use tokio::io::{AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt};
 
+use crate::server_name::ServerName;
+
 /// Length of the random challenge the gateway sends to the proxy.
 pub const NONCE_SIZE: usize = 32;
 
@@ -95,11 +97,18 @@ impl std::fmt::Display for Protocol {
 }
 
 /// Sent by the proxy after authentication: what the gateway should expose.
-#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
+#[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Debug)]
 pub struct ProxyConfigRequest {
     pub expose_addr: Ipv4Addr,
     pub expose_port: u16,
     pub protocol: Protocol,
+    /// Share the port with other proxies and only receive the clients that
+    /// ask for one of these names (TLS SNI). Empty: the whole port.
+    ///
+    /// Gateways of version 1.0 do not know this field and expose the whole
+    /// port, so the gateway has to be updated first.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub server_names: Vec<ServerName>,
 }
 
 /// The gateway's answer to an authentication attempt or a config request.
@@ -336,6 +345,7 @@ mod tests {
             expose_addr: Ipv4Addr::new(0, 0, 0, 0),
             expose_port: 8080,
             protocol: Protocol::Udp,
+            server_names: vec!["*.example.com".parse().unwrap()],
         };
         let (mut a, mut b) = duplex(1024);
         send_message(&mut a, &request).await.unwrap();
@@ -346,19 +356,34 @@ mod tests {
     #[tokio::test]
     async fn wire_format_is_stable() {
         // Changing this breaks compatibility between gateway and proxy versions.
-        let request = ProxyConfigRequest {
+        let mut request = ProxyConfigRequest {
             expose_addr: Ipv4Addr::new(127, 0, 0, 1),
             expose_port: 8080,
             protocol: Protocol::Tcp,
+            server_names: vec![],
         };
         assert_eq!(
             serde_json::to_string(&request).unwrap(),
             r#"{"expose_addr":"127.0.0.1","expose_port":8080,"protocol":"tcp"}"#
         );
+        request.server_names = vec!["app.example.com".parse().unwrap()];
+        assert_eq!(
+            serde_json::to_string(&request).unwrap(),
+            r#"{"expose_addr":"127.0.0.1","expose_port":8080,"protocol":"tcp","server_names":["app.example.com"]}"#
+        );
         assert_eq!(
             serde_json::to_string(&GatewayResponse::error("nope")).unwrap(),
             r#"{"success":false,"error_message":"nope"}"#
         );
+    }
+
+    #[test]
+    fn config_requests_of_version_1_0_are_understood() {
+        let request: ProxyConfigRequest = serde_json::from_str(
+            r#"{"expose_addr":"127.0.0.1","expose_port":8080,"protocol":"tcp"}"#,
+        )
+        .unwrap();
+        assert!(request.server_names.is_empty());
     }
 
     #[tokio::test]

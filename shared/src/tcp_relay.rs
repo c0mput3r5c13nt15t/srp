@@ -84,6 +84,20 @@ pub async fn expect_announcement(recv: &mut RecvStream) -> Result<(), RelayError
 /// in each direction.
 pub async fn relay(
     tunnel: &Connection,
+    tcp: TcpStream,
+    send: SendStream,
+    recv: RecvStream,
+    into_tunnel: impl Fn(usize),
+    out_of_tunnel: impl Fn(usize),
+) -> Result<(), RelayError> {
+    relay_after(&[], tunnel, tcp, send, recv, into_tunnel, out_of_tunnel).await
+}
+
+/// Like [`relay`], for a connection from which `received` has already been
+/// read. Sends these bytes into the tunnel first and counts them, too.
+pub async fn relay_after(
+    received: &[u8],
+    tunnel: &Connection,
     mut tcp: TcpStream,
     mut send: SendStream,
     mut recv: RecvStream,
@@ -94,6 +108,7 @@ pub async fn relay(
 
     let tcp_to_tunnel = async {
         let mut counted = InspectWriter::new(&mut send, |data: &[u8]| into_tunnel(data.len()));
+        counted.write_all(received).await?;
         tokio::io::copy(&mut tcp_read, &mut counted).await?;
         send.finish()?;
         Ok::<_, RelayError>(())

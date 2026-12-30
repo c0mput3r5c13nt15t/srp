@@ -13,6 +13,11 @@ private_key = "keys/gateway.pem"
 {% for proxy in srp_gateway_proxies %}
 "{{ proxy.name }}" = [{{ proxy.port }}]
 {% endfor %}
+
+[gateway.allowed_server_names]
+{% for proxy in srp_gateway_proxies if proxy.server_names %}
+"{{ proxy.name }}" = {{ proxy.server_names | to_json }}
+{% endfor %}
 {% if srp_syslog is defined %}
 
 [syslog]

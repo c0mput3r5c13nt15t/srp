@@ -137,7 +137,7 @@ To see who connects and how much traffic they cause, let gateway and proxy repor
 
 ## More services
 
-For each additional service, create a key pair, add the public key to `[gateway.pubkeys]` and the port to `[gateway.allowed_ports]` (and restart the gateway), publish/open the new port on the gateway, and start another proxy instance (`srp_proxy@<name>` with `/etc/srp/proxy-<name>.toml`). A UDP service is configured the same way with `protocol = "udp"`.
+For each additional service, create a key pair, add the public key to `[gateway.pubkeys]` and the port to `[gateway.allowed_ports]` (and restart the gateway), publish/open the new port on the gateway, and start another proxy instance (`srp_proxy@<name>` with `/etc/srp/proxy-<name>.toml`). Several HTTPS services can share port 443, see [Several HTTPS services on one port](sni-routing.md). A UDP service is configured the same way with `protocol = "udp"`.
 
 ## Troubleshooting
 
@@ -149,6 +149,8 @@ For each additional service, create a key pair, add the public key to `[gateway.
 | Proxy: `gateway rejected the config request` … `cannot expose 0.0.0.0:80/tcp: Address already in use` | Something else on the gateway host uses the port (e.g. a web server), or another proxy exposes it already. |
 | Proxy: `cannot expose …: Permission denied` | Ports below 1024 need `CAP_NET_BIND_SERVICE`; the systemd unit grants it. If you start the gateway by hand, use a port from 1024 up or `sudo setcap cap_net_bind_service=+ep /usr/local/bin/srp_gateway`. |
 | Proxy: `cannot expose …: the port is not in allowed_ports for this proxy` | Add the port to the proxy's entry in `[gateway.allowed_ports]` and restart the gateway. |
+| Proxy: `cannot expose …: the server name … is already in use on this port` | Another proxy has the same name in `server_names`, or the gateway has not yet noticed that the proxy's previous tunnel is gone (up to 30 s). |
+| HTTPS clients fail with `unrecognized name` | No connected proxy has this name in `server_names`, see [Several HTTPS services on one port](sni-routing.md#troubleshooting). |
 | Gateway does not start: `cannot load proxy public keys` (`cannot read public key file …` or `invalid public key in …`) | A path in `[gateway.pubkeys]` is wrong or not readable for the `srp` user. Relative paths start from `/etc/srp`. |
 | Clients get a connection that is reset at once | The proxy cannot reach the application. Check `app_addr`/`app_port` from the proxy host (`curl http://127.0.0.1:8000/`). |
 | Large UDP packets are lost | Datagrams above about 1200 bytes do not fit through the tunnel (see [limitations](README.md#limitations-of-version-1)). The gateway and proxy logs show a warning. |
