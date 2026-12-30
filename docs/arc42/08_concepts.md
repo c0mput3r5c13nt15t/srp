@@ -26,6 +26,7 @@ The gateway reads traffic in one case only: on ports shared by server name, it p
 
 - Both binaries run through `shared::service::run`: SIGINT (Ctrl+C) or SIGTERM (`systemctl stop`, `docker stop`) cancels a `CancellationToken`, which every loop checks in its `tokio::select!`. Child tasks live in `JoinSet`s, which are reaped while running and drained on shutdown.
 - The proxy exits with an **error** when it loses the tunnel and with success only when it is stopped on purpose. Reconnecting is left to the supervisor (systemd `Restart=on-failure`, Docker `restart: unless-stopped`).
+- The gateway uses one thread per CPU core, the proxy a single one (chapter 9, decision 17). Tasks must therefore never block their thread: in the proxy, that would stop all clients.
 
 ## 8.5 Logging and monitoring
 

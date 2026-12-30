@@ -4,7 +4,8 @@
 #  SPDX-License-Identifier: AGPL-3.0-or-later
 """Compare SRP with a direct connection, rathole and frp on this machine.
 
-Measures TCP throughput with iperf3 and the round trip of a small message.
+Measures TCP throughput in both directions with iperf3 and the round trip of a
+small message.
 Everything runs on 127.0.0.1, so the result shows the cost of the programs,
 not of a real network. See docs/benchmark.md.
 
@@ -13,6 +14,7 @@ Needs: iperf3, and SRP built with `cargo build --release`.
 """
 
 import argparse
+import dataclasses
 import json
 import pathlib
 import socket
@@ -102,10 +104,11 @@ def serve_echo():
         threading.Thread(target=echo, args=(server.accept()[0],), daemon=True).start()
 
 
-def throughput(port, seconds):
-    """Gbit/s from client to application."""
+def throughput(port, seconds, download):
+    """Gbit/s from application to client (download) or the other way round."""
+    direction = ["--reverse"] if download else []
     out = subprocess.run(
-        ["iperf3", "-c", "127.0.0.1", "-p", str(port), "-t", str(seconds), "-J"],
+        ["iperf3", "-c", "127.0.0.1", "-p", str(port), "-t", str(seconds), "-J", *direction],
         capture_output=True, text=True, check=True,
     )
     return json.loads(out.stdout)["end"]["sum_received"]["bits_per_second"] / 1e9
@@ -124,6 +127,18 @@ def round_trip(port, count=2000):
                 received += len(s.recv(64))
             times.append(time.perf_counter() - start)
     return statistics.median(times) * 1e6
+
+
+@dataclasses.dataclass
+class Measurements:
+    """One value per round."""
+    downloads: list = dataclasses.field(default_factory=list)
+    uploads: list = dataclasses.field(default_factory=list)
+    round_trips: list = dataclasses.field(default_factory=list)
+
+
+def median_and_range(values):
+    return f"{statistics.median(values):.2f} ({min(values):.2f} to {max(values):.2f})"
 
 
 def wait_until_ready(port):
@@ -159,7 +174,7 @@ def main():
         processes.append(subprocess.Popen(
             [str(c) for c in command], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL))
 
-    results = {name: ([], []) for name in candidates}
+    results = {name: Measurements() for name in candidates}
     with tempfile.TemporaryDirectory() as directory:
         try:
             start(["iperf3", "-s", "-B", "127.0.0.1", "-p", IPERF])
@@ -181,16 +196,18 @@ def main():
             # of the machine affects all of them.
             for _ in range(args.rounds):
                 for name, ports in targets.items():
-                    results[name][0].append(throughput(ports[IPERF], args.seconds))
-                    results[name][1].append(round_trip(ports[ECHO]))
+                    result = results[name]
+                    result.downloads.append(throughput(ports[IPERF], args.seconds, download=True))
+                    result.uploads.append(throughput(ports[IPERF], args.seconds, download=False))
+                    result.round_trips.append(round_trip(ports[ECHO]))
         finally:
             for process in processes:
                 process.kill()
 
-    print("| | Throughput (Gbit/s) | min to max | Round trip (µs) |\n|---|---|---|---|")
-    for name, (rates, trips) in results.items():
-        print(f"| {name} | {statistics.median(rates):.2f} | {min(rates):.2f} to {max(rates):.2f} "
-              f"| {statistics.median(trips):.0f} |")
+    print("| | Download (Gbit/s) | Upload (Gbit/s) | Round trip (µs) |\n|---|---|---|---|")
+    for name, result in results.items():
+        print(f"| {name} | {median_and_range(result.downloads)} | {median_and_range(result.uploads)} "
+              f"| {statistics.median(result.round_trips):.0f} |")
 
 
 if __name__ == "__main__":

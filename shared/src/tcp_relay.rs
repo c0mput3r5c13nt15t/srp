@@ -24,7 +24,7 @@
 use quinn::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
 use thiserror::Error;
 use tokio::{
-    io::{AsyncReadExt, AsyncWriteExt},
+    io::{self, AsyncRead, AsyncReadExt, AsyncWrite, AsyncWriteExt, BufReader},
     net::TcpStream,
 };
 use tokio_util::io::InspectWriter;
@@ -36,13 +36,17 @@ use tokio_util::io::InspectWriter;
 /// application to speak first, as in SMTP or MySQL (BUG-18).
 const STREAM_OPENED: u8 = 1;
 
+/// Size of the buffer for each direction of a connection. Larger than tokio's
+/// default of 8 KiB, which needs more system calls (PERF-4).
+const COPY_BUFFER_BYTES: usize = 32 * 1024;
+
 /// QUIC application error code for a client stream that was aborted.
 const ABORTED: VarInt = VarInt::from_u32(1);
 
 #[derive(Debug, Error)]
 pub enum RelayError {
     #[error("connection aborted")]
-    Io(#[from] std::io::Error),
+    Io(#[from] io::Error),
 
     #[error("stream already closed")]
     Closed(#[from] quinn::ClosedStream),
@@ -109,14 +113,14 @@ pub async fn relay_after(
     let tcp_to_tunnel = async {
         let mut counted = InspectWriter::new(&mut send, |data: &[u8]| into_tunnel(data.len()));
         counted.write_all(received).await?;
-        tokio::io::copy(&mut tcp_read, &mut counted).await?;
+        copy_until_end(&mut tcp_read, &mut counted).await?;
         send.finish()?;
         Ok::<_, RelayError>(())
     };
     let tunnel_to_tcp = async {
         let mut counted =
             InspectWriter::new(&mut tcp_write, |data: &[u8]| out_of_tunnel(data.len()));
-        tokio::io::copy(&mut recv, &mut counted).await?;
+        copy_until_end(&mut recv, &mut counted).await?;
         tcp_write.shutdown().await?;
         Ok::<_, RelayError>(())
     };
@@ -133,6 +137,16 @@ pub async fn relay_after(
         let _ = tcp.set_zero_linger();
     }
     result
+}
+
+/// Copy everything from `reader` to `writer`.
+async fn copy_until_end(
+    reader: &mut (impl AsyncRead + Unpin),
+    writer: &mut (impl AsyncWrite + Unpin),
+) -> io::Result<()> {
+    let mut reader = BufReader::with_capacity(COPY_BUFFER_BYTES, reader);
+    io::copy_buf(&mut reader, writer).await?;
+    Ok(())
 }
 
 /// Abort both directions of a client stream.

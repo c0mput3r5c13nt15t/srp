@@ -149,3 +149,33 @@ The limit is lower on narrow paths (1,311 bytes at an MTU of 1,400). It also fal
 **Decision:** SRP does not contain a VPN. A standard WireGuard server runs on the proxy host as the application of a UDP proxy, and users use the standard WireGuard apps. SRP provides the [guide](../user/wireguard.md), an optional Ansible role and an automatic test of the whole path.
 
 **Consequences:** no new code in gateway or proxy, and the cryptography is WireGuard's. The gateway only sees encrypted packets, with the addresses of the devices, sizes and times. Users are managed in WireGuard's config, by their keys, not in SRP. The traffic between gateway and proxy is encrypted twice, which costs CPU time.
+
+## Decision 17: one thread in the proxy, and other results of the performance work
+
+**Context:** SRP was slower than rathole and frp (#35, [benchmark](../benchmark.md)). In a CPU profile of version 1.1.0, encryption took less than 10 % of the time. The largest entries were kernel functions for waking up and switching threads: each packet was handed over between the threads of the async runtime. We tried the following ideas one at a time, on a virtual machine with 4 cores. Security and reliability come before performance (chapter 1), so a gain alone was not enough.
+
+**Decision:** we keep what helps without a cost for the other quality goals.
+
+| Adopted | Effect |
+|---|---|
+| The proxy runs on a single thread. It has only one tunnel, whose packets QUIC processes one after the other anyway. | Downloads + 34 %, with 30 % less CPU time per byte. No loss for uploads, 8 connections at once, or 3 proxies at one gateway. |
+| Release builds are optimised across crates (`lto = "fat"`, `codegen-units = 1`). | Downloads + 9 %, uploads + 7 %, programs about 25 % smaller. `lto = "thin"` gave about half the total gain for downloads. |
+| TCP data is copied in chunks of 32 KiB instead of 8 KiB. | Downloads + 11 %, uploads unchanged. |
+
+Together, downloads rose from 2.38 to 4.26 Gbit/s and uploads from 2.30 to 2.52 Gbit/s, and CPU time per downloaded byte fell by almost half (medians of 6 alternating runs). In all measurements, single runs differed by 10 to 20 %.
+
+| Not adopted | Result | Reason |
+|---|---|---|
+| A single thread in the gateway, too | One upload + 48 %, but 3 tunnels at once − 29 % | The gateway serves many proxies, and one busy tunnel would slow down the others. |
+| Larger QUIC windows (8 MB per stream) | At a simulated round trip of 50 ms, 0.33 instead of 0.18 Gbit/s for one connection | Four times the memory for each client that does not read (SEC-12). Most home connections are slower than that. |
+| BBR congestion control | With larger windows, 0.66 instead of 0.33 Gbit/s at 50 ms; no gain without delay | `quinn` marks its implementation as experimental. |
+| Passing on QUIC's data without copying it | Not faster than 32 KiB chunks | More code |
+| AES-128 instead of AES-256, ChaCha20 | No difference; ChaCha20 23 % slower | |
+| Fewer acknowledgements, larger UDP socket buffers | No gain | |
+| Larger QUIC packets (9,000 and 65,000 bytes) | 16 to 22 % slower, and possible only in special networks | |
+
+**Consequences:**
+
+- Code in the proxy must not block its thread (chapter 8.4). A proxy cannot use more than one CPU core; several proxies, one per exposed port, still use several.
+- A release build takes 2:00 instead of 1:30 minutes on 4 cores.
+- The remaining gap has structural causes. rathole and frp use TCP, for which the kernel handles acknowledgements and passes on up to 64 KB at a time. QUIC does this work in the program, for packets of about 1,450 bytes ([study](https://arxiv.org/abs/2310.09423)). We keep QUIC (decision 2): without it, SRP would need its own multiplexing and encryption for TCP and UDP.

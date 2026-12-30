@@ -524,6 +524,62 @@ async fn tcp_more_than_100_simultaneous_connections() {
     tunnel.stop().await;
 }
 
+/// The first byte with which a client asks [`spawn_flooding_app`] for data.
+const FLOOD_REQUEST: u8 = b'F';
+
+/// An application that echoes what it receives, except to a client that sends
+/// [`FLOOD_REQUEST`]. This one gets data until it stops taking any, which is
+/// reported through the channel.
+async fn spawn_flooding_app() -> (SocketAddr, mpsc::Receiver<()>) {
+    const STALLED_AFTER: Duration = Duration::from_millis(500);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (stalled, on_stalled) = mpsc::channel(1);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let stalled = stalled.clone();
+            tokio::spawn(async move {
+                let Ok(first) = stream.read_u8().await else {
+                    return;
+                };
+                if first == FLOOD_REQUEST {
+                    let data = [0u8; 64 * 1024];
+                    while let Ok(written) = timeout(STALLED_AFTER, stream.write(&data)).await {
+                        written.expect("the connection of the flooded client broke");
+                    }
+                    stalled.send(()).await.unwrap();
+                    // Keep the connection open until the client leaves.
+                    let _ = stream.read_u8().await;
+                } else {
+                    let (mut read, mut write) = stream.split();
+                    let _ = write.write_u8(first).await;
+                    let _ = tokio::io::copy(&mut read, &mut write).await;
+                }
+            });
+        }
+    });
+    (addr, on_stalled)
+}
+
+#[tokio::test]
+async fn tcp_client_that_stops_reading_does_not_block_others() {
+    let (app, mut stalled) = spawn_flooding_app().await;
+    let tunnel = Tunnel::start_for(Protocol::Tcp, app).await;
+
+    let mut not_reading = connect_with_retry(tunnel.exposed).await;
+    not_reading.write_u8(FLOOD_REQUEST).await.unwrap();
+    timeout(TIMEOUT, stalled.recv())
+        .await
+        .expect("the tunnel buffers data without limit")
+        .unwrap();
+
+    let answer = tcp_roundtrip(tunnel.exposed, b"still served").await;
+    assert_eq!(answer, b"still served");
+
+    drop(not_reading);
+    tunnel.stop().await;
+}
+
 #[tokio::test]
 async fn proxy_refuses_a_gateway_with_another_key() {
     // SEC-2: whoever answers at the gateway's address must hold its key.
