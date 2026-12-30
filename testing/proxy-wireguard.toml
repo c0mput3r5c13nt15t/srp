@@ -1,0 +1,13 @@
+# For testing/wireguard-e2e.sh: the application is a WireGuard server on the
+# proxy host. See docs/user/wireguard.md.
+[proxy]
+name = "udp_proxy"
+gateway_addr = "172.25.0.2"
+gateway_port = 7000
+gateway_pubkey = "./examples/keys/sample_pubkey_gateway.pem"
+app_addr = "127.0.0.1"
+app_port = 51820
+expose_addr = "0.0.0.0"
+expose_port = 8081
+protocol = "udp"
+private_key = "./examples/keys/sample_privkey_udp.pem"

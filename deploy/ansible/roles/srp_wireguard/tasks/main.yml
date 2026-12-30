@@ -1,0 +1,56 @@
+---
+- name: Check the inventory
+  ansible.builtin.assert:
+    that:
+      - srp_wireguard_services | length == 1
+      - srp_wireguard_clients | map(attribute='address') | unique | length == srp_wireguard_clients | length
+    fail_msg: >-
+      A host with srp_wireguard_clients needs exactly one entry in srp_services
+      with protocol udp and app_port {{ srp_wireguard_port }}, and every client
+      needs its own address.
+
+- name: Update the package index (Debian, Ubuntu)
+  ansible.builtin.apt:
+    update_cache: true
+    cache_valid_time: 86400
+  when: ansible_facts.pkg_mgr == 'apt'
+
+- name: Install WireGuard
+  ansible.builtin.package:
+    name: wireguard-tools
+    state: present
+
+# The private key is created here and never leaves this host.
+- name: Create the private key
+  ansible.builtin.shell:
+    cmd: umask 077 && wg genkey > /etc/wireguard/srp0.key
+    creates: /etc/wireguard/srp0.key
+
+- name: Read the public key
+  ansible.builtin.shell:
+    cmd: wg pubkey < /etc/wireguard/srp0.key
+  register: srp_wireguard_public_key
+  changed_when: false
+  check_mode: false
+
+- name: Write the config
+  ansible.builtin.template:
+    src: srp0.conf.j2
+    dest: /etc/wireguard/srp0.conf
+    owner: root
+    group: root
+    mode: "0600"
+  notify: Restart WireGuard
+
+- name: Start the WireGuard server
+  ansible.builtin.systemd:
+    name: wg-quick@srp0
+    enabled: true
+    state: started
+
+- name: Show what the clients need
+  ansible.builtin.debug:
+    msg:
+      - "PublicKey = {{ srp_wireguard_public_key.stdout }}"
+      - "Endpoint = {{ srp_gateway_addr }}:{{ srp_wireguard_services[0].expose_port }}"
+      - "AllowedIPs = {{ srp_wireguard_address | ansible.builtin.regex_replace('/.*', '') }}/32"

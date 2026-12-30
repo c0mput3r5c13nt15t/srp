@@ -23,6 +23,11 @@ srp:
               app_port: 8000
               expose_port: 80
               protocol: tcp
+          # Optional: a WireGuard server for these devices (docs/user/wireguard.md).
+          # It also needs this entry in srp_services:
+          #   - {name: vpn, app_port: 51820, expose_port: 51820, protocol: udp}
+          # srp_wireguard_clients:
+          #   - {name: laptop, public_key: "<public key>", address: 10.8.0.2}
       vars:
         # The gateway's public IPv4 address, as seen from the proxy hosts.
         srp_gateway_addr: 203.0.113.10

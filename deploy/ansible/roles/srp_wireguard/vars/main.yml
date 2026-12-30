@@ -1,0 +1,5 @@
+---
+# The entries in srp_services that expose the WireGuard server.
+srp_wireguard_services: >-
+  {{ srp_services | selectattr('protocol', 'equalto', 'udp')
+     | selectattr('app_port', 'equalto', srp_wireguard_port) | list }}

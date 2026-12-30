@@ -24,6 +24,8 @@
 //! [ client id: u64 big-endian | UDP payload ]
 //! ```
 //!
+//! If that does not fit into one QUIC packet, see [`crate::fragmentation`].
+//!
 //! The gateway assigns the client id per client address. The proxy uses it
 //! to keep one UDP socket per client towards the application.
 

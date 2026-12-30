@@ -1,6 +1,6 @@
 # Risks and Technical Debts
 
-This chapter lists what is still open in version 1.1 and, in section 11.2, the problems that were found and fixed on the way there. Most of them come from a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0.
+This chapter lists what is still open in version 1.2 and, in section 11.2, the problems that were found and fixed on the way there. Most of them come from a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0.
 
 Priority: **P0** = fix immediately, **P1** = fix before the next release, **P2** = should fix, **P3** = nice to have.
 
@@ -15,7 +15,6 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | SEC-6 | P2 | **UDP sessions can be displaced.** The number of UDP clients per tunnel is limited, and a new client replaces the one that has been silent the longest. With a flood of forged source addresses, an attacker can therefore displace real clients that pause between datagrams. Such a client is served again at once, but the application sees it as a new one. | Limit the rate of new clients per tunnel. |
 | SEC-10 | P2 | **New clients of a shared port can be delayed.** At most 1,024 clients per shared port may be waiting to be identified, for at most 10 s each. An attacker who keeps all places busy delays new clients on this port. Established connections and other ports are not affected. | Limit unidentified clients per source address. |
 | SEC-11 | P3 | **Syslog is not encrypted.** Events contain client addresses and proxy names, and anyone on the path to the syslog server can read or forge them. The user guide recommends a server on the same host or in a trusted network. | Syslog over TLS (RFC 5425). |
-| BUG-7 | P2 | **Large UDP datagrams are dropped.** A UDP datagram must fit into one QUIC packet (about 1,200 bytes). Larger ones are dropped; this is logged once per tunnel. | Send large datagrams over streams, or split them. |
 | BUG-8 | P2 | **No built-in reconnect.** The proxy exits with an error when the tunnel is lost and relies on systemd or Docker to restart it (chapter 9, decision 8). They cannot tell a wrong configuration from an outage, so a misconfigured proxy is restarted every 5 s, too. | Reconnect loop with increasing delays; separate exit code for configuration errors. |
 | BUG-12 | P3 | **Relative paths depend on the working directory**, not on the location of the config file. Documented in the user guide; a change would break existing setups. | Resolve paths relative to the config file in the next major version. |
 | PERF-1 | P2 | **Flow-control windows are not tuned.** QUIC's defaults limit the throughput of a single connection over long distances ([benchmark](../benchmark.md)). | Larger `stream_receive_window`, `receive_window` and `send_window`, measured before and after (#35). |
@@ -53,6 +52,7 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | BUG-4 | P1 | The gateway checked whether a port was free, but bound it only after it had confirmed the tunnel. The bind could still fail. | The port is bound before the answer is sent. |
 | BUG-5 | P2 | Peers in the handshake could delay a shutdown of the gateway. | The handshake reacts to the shutdown signal. |
 | BUG-6 | P2 | One malformed datagram ended the whole UDP tunnel. | The datagram is logged and dropped. |
+| BUG-7 | P2 | UDP datagrams above 1,406 bytes were dropped, and temporarily above 1,154 bytes after packet loss. A WireGuard VPN with default settings connected, but transfers hung. | Large datagrams are split (chapter 9, decision 15). Tests `udp_datagrams_larger_than_a_quic_packet_arrive` and `testing/wireguard-e2e.sh`. |
 | BUG-9 | P2 | Conflicting log flags were accepted, help texts and `--version` were missing (#60). | Defined with `clap`. |
 | BUG-10 | P3 | Starting two proxies in one process caused a panic. | An installed crypto provider is kept. |
 | BUG-11 | P3 | CI uploaded a file that did not exist. | Path corrected. |
