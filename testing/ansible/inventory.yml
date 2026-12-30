@@ -10,9 +10,10 @@ srp:
     srp_proxy:
       hosts:
         test_proxy:
+          # 127.0.0.1 for port 443: some CI runners use it on 127.0.0.2.
           srp_services:
             - {name: web, app_port: 5201, expose_port: 80, protocol: tcp}
-            - {name: tls-app, app_port: 5443, expose_port: 443, protocol: tcp, server_names: [app.example.com]}
-            - {name: tls-www, app_port: 5444, expose_port: 443, protocol: tcp, server_names: [www.example.com]}
+            - {name: tls-app, app_port: 5443, expose_addr: 127.0.0.1, expose_port: 443, protocol: tcp, server_names: [app.example.com]}
+            - {name: tls-www, app_port: 5444, expose_addr: 127.0.0.1, expose_port: 443, protocol: tcp, server_names: [www.example.com]}
       vars:
         srp_gateway_addr: 127.0.0.1
