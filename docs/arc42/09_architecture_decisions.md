@@ -179,3 +179,21 @@ Together, downloads rose from 2.38 to 4.26 Gbit/s and uploads from 2.30 to 2.52 
 - Code in the proxy must not block its thread (chapter 8.4). A proxy cannot use more than one CPU core; several proxies, one per exposed port, still use several.
 - A release build takes 2:00 instead of 1:30 minutes on 4 cores.
 - The remaining gap has structural causes. rathole and frp use TCP, for which the kernel handles acknowledgements and passes on up to 64 KB at a time. QUIC does this work in the program, for packets of about 1,450 bytes ([study](https://arxiv.org/abs/2310.09423)). We keep QUIC (decision 2): without it, SRP would need its own multiplexing and encryption for TCP and UDP.
+
+## Decision 18: limit TCP connections per client address
+
+**Context:** QUIC lets the gateway receive up to 1.25 MB per client connection before the client has taken the data. If the client does not read, the gateway keeps it. With 100 such downloads, the gateway used about 300 MB instead of 10 MB, and a tunnel allows 4,096 connections. A single client could therefore exhaust the memory of a small server and stop all tunnels (SEC-12).
+
+**Alternatives:**
+
+- *A limit for the data of a whole tunnel:* bounds the memory, but clients that do not read would use up the shared limit and block all others.
+- *Smaller windows:* less memory per client, but every connection becomes slower over long distances (PERF-1).
+- *Ending connections that make no progress:* also ends downloads that a user has paused, and an attacker avoids it by reading very slowly.
+
+**Decision:** a client address may have at most 128 TCP connections open at the same time, counted over all tunnels. The operator can change the limit or turn it off (`max_connections_per_client`). Connections from the gateway host itself are exempt, because a local web server may forward many clients.
+
+**Consequences:**
+
+- One address can occupy about 350 MB at most: 400 downloads that nobody reads took 349 MB instead of 703 MB. An attacker with many addresses is not stopped (SEC-12 in chapter 11).
+- Operators whose clients share one address, for example behind a CDN, have to raise the limit. A warning in the log points to it.
+- The gateway still does not look at the traffic (decision 3); it only counts connections.

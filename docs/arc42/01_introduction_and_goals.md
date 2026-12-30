@@ -69,7 +69,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Docker images | Could | ✅ Published on `ghcr.io` for every version |
 | Automatic deployment (Ansible) | Could | ✅ [Playbook](../user/ansible.md) for gateway and proxies |
 | Several HTTPS services on one port | Could | ✅ since 1.1: SNI routing (chapter 9, decision 12) |
-| Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state (SEC-4, SEC-6) |
+| Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state, limited connections per client (SEC-4, SEC-6, SEC-12) |
 | VPN access for users (project proposal) | Could | ✅ since 1.2: with a standard WireGuard server next to the proxy (chapter 9, decision 16; [guide](../user/wireguard.md)) |
 | IDS/IPS integration | Could | ✅ since 1.1: gateway and proxy report connections, traffic and failed logins to a [syslog server](../user/monitoring.md) (chapter 9, decision 14). SRP does not detect or block attacks itself. |
 | Automatic TLS certificates | Could | ❌ Not planned for v1 |

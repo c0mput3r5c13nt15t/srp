@@ -18,21 +18,28 @@
 
 //! Opens the port a proxy asks for, if it is allowed and free.
 
-use std::net::SocketAddr;
+use std::{net::SocketAddr, sync::Arc};
 
 use log::{info, warn};
 use shared::protocol::{self, GatewayResponse, Protocol, ProtocolError, ProxyConfigRequest};
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::{TcpListener, UdpSocket},
+    net::UdpSocket,
 };
 
-use crate::{forward_tcp::TcpClients, permissions::Permissions, shared_port::SharedPorts};
+use crate::{
+    connection_limit::{ConnectionLimit, LimitedListener},
+    forward_tcp::TcpClients,
+    permissions::Permissions,
+    shared_port::SharedPorts,
+};
 
-/// What decides whether a proxy gets the port it asks for.
+/// What decides whether a proxy gets the port it asks for, and how many
+/// clients may use it.
 pub(crate) struct ExposureRules {
     pub permissions: Permissions,
     pub shared_ports: SharedPorts,
+    pub connection_limit: Arc<ConnectionLimit>,
 }
 
 /// The port the gateway opened for a proxy.
@@ -65,7 +72,7 @@ where
     let addr = request.expose_socket();
     let protocol = request.protocol;
     let bound = match exposure.permissions.check(proxy, &request) {
-        Ok(()) => open_port(addr, request.clone(), &exposure.shared_ports).await,
+        Ok(()) => open_port(addr, request.clone(), exposure).await,
         Err(denied) => Err(denied.to_string()),
     };
 
@@ -88,14 +95,17 @@ where
 async fn open_port(
     addr: SocketAddr,
     request: ProxyConfigRequest,
-    shared_ports: &SharedPorts,
+    exposure: &ExposureRules,
 ) -> Result<ExposedPort, String> {
     match (request.protocol, request.server_names) {
-        (Protocol::Tcp, names) if names.is_empty() => TcpListener::bind(addr)
-            .await
-            .map(|listener| ExposedPort::Tcp(TcpClients::WholePort(listener)))
-            .map_err(|e| e.to_string()),
-        (Protocol::Tcp, names) => shared_ports
+        (Protocol::Tcp, names) if names.is_empty() => {
+            LimitedListener::bind(addr, Arc::clone(&exposure.connection_limit))
+                .await
+                .map(|listener| ExposedPort::Tcp(TcpClients::WholePort(listener)))
+                .map_err(|e| e.to_string())
+        }
+        (Protocol::Tcp, names) => exposure
+            .shared_ports
             .join(addr, names)
             .await
             .map(|clients| ExposedPort::Tcp(TcpClients::SharedPort(clients)))

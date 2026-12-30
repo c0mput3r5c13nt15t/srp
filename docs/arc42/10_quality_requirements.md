@@ -65,3 +65,4 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-31 | Reliability | The path between proxy and gateway gets narrower during operation → VPN transfers continue without a restart | `testing/wireguard-e2e.sh` (CI) |
 | Q-32 | Security | Fragments are lost or never completed → at most 64 incomplete datagrams are kept, later ones still arrive | unit test `lost_fragments_do_not_use_up_memory_or_block_later_messages` |
 | Q-33 | Reliability | One client of a tunnel stops reading during a download → the other clients of the tunnel are still served | e2e `tcp_client_that_stops_reading_does_not_block_others` |
+| Q-34 | Security | One client opens more than 128 TCP connections → the further ones are closed, and it is served again after closing some | `testing/netns-e2e.sh` (CI); unit tests of `connection_limit` |

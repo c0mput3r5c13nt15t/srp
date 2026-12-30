@@ -27,6 +27,7 @@ Always run the playbook for **all** hosts, not with `--limit`: the gateway needs
 | `srp_services` | each proxy host | yes | List of services to expose, see below |
 | `srp_gateway_bind_addr` | `srp_gateway` | no (`0.0.0.0`) | Address on which the gateway accepts tunnels |
 | `srp_gateway_bind_port` | `srp_gateway` | no (`7000`) | UDP port for the tunnels |
+| `srp_gateway_max_connections_per_client` | `srp_gateway` | no | TCP connections per client address, see [`max_connections_per_client`](configuration.md#connections-per-client) |
 | `srp_syslog` | all hosts or a single one | no | Options of the [`[syslog]` section](configuration.md#syslog-both-components-optional), e.g. `{server: "192.0.2.5:514"}` |
 | `srp_wireguard_clients` | a proxy host | no | Devices for the optional [VPN](wireguard.md#with-ansible): `name`, `public_key` and `address` of each. Installs a WireGuard server on this host. |
 | `srp_wireguard_address` | a proxy host | no (`10.8.0.1/24`) | Address of the server in the VPN, and the size of its network |

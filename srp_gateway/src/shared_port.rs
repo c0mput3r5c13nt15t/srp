@@ -32,13 +32,14 @@ use shared::server_name::ServerName;
 use thiserror::Error;
 use tokio::{
     io::AsyncWriteExt,
-    net::{TcpListener, TcpStream},
+    net::TcpStream,
     sync::{OwnedSemaphorePermit, Semaphore, mpsc},
     task::JoinSet,
 };
 
 use crate::{
     client_hello::{ClientHelloError, read_client_hello},
+    connection_limit::{ConnectionLimit, ConnectionPermit, LimitedListener},
     forward_tcp::TcpClient,
 };
 
@@ -87,9 +88,17 @@ pub(crate) struct SharedPorts {
     /// Weak, because a port belongs to its members: it is closed as soon as
     /// the last [`SharedPortClients`] is dropped.
     ports: tokio::sync::Mutex<HashMap<SocketAddr, Weak<SharedPort>>>,
+    connection_limit: Arc<ConnectionLimit>,
 }
 
 impl SharedPorts {
+    pub(crate) fn new(connection_limit: Arc<ConnectionLimit>) -> Self {
+        Self {
+            ports: Default::default(),
+            connection_limit,
+        }
+    }
+
     /// Receive the clients on `addr` that ask for one of `names`. Opens the
     /// port if no other proxy shares it yet.
     pub(crate) async fn join(
@@ -103,7 +112,9 @@ impl SharedPorts {
         let port = match ports.get(&addr).and_then(Weak::upgrade) {
             Some(port) => port,
             None => {
-                let port = Arc::new(SharedPort::new(TcpListener::bind(addr).await?));
+                let limit = Arc::clone(&self.connection_limit);
+                let listener = LimitedListener::bind(addr, limit).await?;
+                let port = Arc::new(SharedPort::new(listener));
                 ports.insert(addr, Arc::downgrade(&port));
                 port
             }
@@ -118,7 +129,7 @@ impl SharedPorts {
 }
 
 struct SharedPort {
-    listener: TcpListener,
+    listener: LimitedListener,
     routes: Arc<Routes>,
     unidentified: Arc<Semaphore>,
     /// Reads the server names. Belongs to the port and not to a member, so
@@ -127,7 +138,7 @@ struct SharedPort {
 }
 
 impl SharedPort {
-    fn new(listener: TcpListener) -> Self {
+    fn new(listener: LimitedListener) -> Self {
         Self {
             listener,
             routes: Arc::default(),
@@ -136,30 +147,44 @@ impl SharedPort {
         }
     }
 
-    async fn accept(&self) -> io::Result<(TcpStream, SocketAddr, OwnedSemaphorePermit)> {
-        let permit = Arc::clone(&self.unidentified)
+    async fn accept(&self) -> io::Result<UnidentifiedClient> {
+        let place = Arc::clone(&self.unidentified)
             .acquire_owned()
             .await
             .map_err(io::Error::other)?;
-        let (stream, peer) = self.listener.accept().await?;
-        Ok((stream, peer, permit))
+        let (stream, peer, permit) = self.listener.accept().await?;
+        Ok(UnidentifiedClient {
+            stream,
+            peer,
+            permit,
+            _place: place,
+        })
     }
 
     /// Find out in the background which proxy the client belongs to.
-    fn identify(&self, stream: TcpStream, peer: SocketAddr, permit: OwnedSemaphorePermit) {
+    fn identify(&self, client: UnidentifiedClient) {
+        let peer = client.peer;
         let routes = Arc::clone(&self.routes);
         let mut identifications = lock(&self.identifications);
         // Forget the finished ones (compare BUG-15).
         while identifications.try_join_next().is_some() {}
         identifications.spawn(async move {
-            let _permit = permit;
-            match tokio::time::timeout(CLIENT_HELLO_TIMEOUT, routes.dispatch(stream, peer)).await {
+            match tokio::time::timeout(CLIENT_HELLO_TIMEOUT, routes.dispatch(client)).await {
                 Ok(Ok(())) => {}
                 Ok(Err(e)) => debug!("[sni] client {peer}: {}", shared::service::error_chain(&e)),
                 Err(_) => debug!("[sni] client {peer}: no TLS ClientHello in time"),
             }
         });
     }
+}
+
+/// A client whose server name is not known yet.
+struct UnidentifiedClient {
+    stream: TcpStream,
+    peer: SocketAddr,
+    permit: ConnectionPermit,
+    /// One of the [`MAX_UNIDENTIFIED_CLIENTS`] places.
+    _place: OwnedSemaphorePermit,
 }
 
 /// Which proxy gets the clients for which server name.
@@ -194,21 +219,22 @@ impl Routes {
             .cloned()
     }
 
-    async fn dispatch(&self, mut stream: TcpStream, peer: SocketAddr) -> Result<(), RouteError> {
-        let hello = read_client_hello(&mut stream).await?;
+    async fn dispatch(&self, mut client: UnidentifiedClient) -> Result<(), RouteError> {
+        let hello = read_client_hello(&mut client.stream).await?;
         let proxy = hello.server_name.as_ref().and_then(|name| self.find(name));
         let Some(proxy) = proxy else {
             // Only a courtesy: the client may already be gone.
-            let _ = stream.write_all(&UNRECOGNIZED_NAME_ALERT).await;
+            let _ = client.stream.write_all(&UNRECOGNIZED_NAME_ALERT).await;
             return Err(hello
                 .server_name
                 .map_or(RouteError::NoName, RouteError::UnknownName));
         };
         proxy
             .send(TcpClient {
-                stream,
-                peer,
+                stream: client.stream,
+                peer: client.peer,
                 received: hello.received,
+                permit: client.permit,
             })
             .await
             .map_err(|_| RouteError::ProxyGone)
@@ -233,8 +259,7 @@ impl SharedPortClients {
             tokio::select! {
                 Some(client) = self.clients.recv() => return Ok(client),
                 accepted = self.port.accept() => {
-                    let (stream, peer, permit) = accepted?;
-                    self.port.identify(stream, peer, permit);
+                    self.port.identify(accepted?);
                 }
             }
         }
@@ -256,6 +281,7 @@ fn lock<T>(mutex: &Mutex<T>) -> MutexGuard<'_, T> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use tokio::net::TcpListener;
 
     fn names(names: &[&str]) -> Vec<ServerName> {
         names.iter().map(|name| name.parse().unwrap()).collect()

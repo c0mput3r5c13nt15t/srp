@@ -87,6 +87,7 @@ Both components are configured via TOML files. The configuration defines:
 - public exposure target
 - optionally, the server names for which a proxy receives clients on a shared port
 - optionally, which ports and server names each proxy may expose
+- optionally, how many TCP connections one client address may have open
 - protocol type
 - optionally, a syslog server for events about the forwarded traffic
 

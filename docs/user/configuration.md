@@ -14,6 +14,7 @@ Relative paths in a config file (keys, log file) are resolved against the **work
 [gateway]
 bind_addr = "0.0.0.0"     # address to listen on for proxies
 bind_port = 7000          # UDP port for the QUIC tunnels
+max_connections_per_client = 128  # optional: TCP connections per client address
 private_key = "keys/gateway.pem"  # the gateway's Ed25519 private key (PEM, PKCS#8)
 
 # One entry per proxy: name = path of its public key (PEM)
@@ -49,6 +50,18 @@ server = "127.0.0.1:514"
 | `gateway.pubkeys` | table name → path | yes | The proxies that may connect. The key is the proxy's `name`, the value the path of its Ed25519 public key. Only these proxies can log in. |
 | `gateway.allowed_ports` | table name → list of ports | no | The ports a proxy may expose, for TCP and UDP. A proxy **without an entry may expose any port**; an empty list allows none. Every name must also be in `gateway.pubkeys`. |
 | `gateway.allowed_server_names` | table name → list of server names | no | The `server_names` a proxy may use. A wildcard also allows every name it covers. A proxy with an entry **must** set `server_names`; it cannot expose a whole port, nor UDP. A proxy without an entry may use any name. Every proxy must also be in `gateway.pubkeys`. |
+| `gateway.max_connections_per_client` | number | no (`128`) | TCP connections that one client address may have open at the same time, over all exposed TCP ports. Further ones are closed at once. `0` turns the limit off. Connections from the gateway host itself (`127.0.0.0/8`) are not limited. See [below](#connections-per-client). |
+
+### Connections per client
+
+The gateway buffers up to about 3 MB for each client that reads more slowly than the application sends. The limit keeps one client from using up the gateway's memory with many connections. A browser opens fewer than ten connections per server, so 128 is enough for an office behind one address.
+
+Raise the limit or turn it off if many clients reach the gateway **through one address**, for example:
+
+- a load balancer or CDN in front of the gateway
+- Docker setups in which the container sees the address of the Docker network instead of the client's (rootless Docker, Docker Desktop)
+
+The gateway logs a warning the first time it closes a connection for this reason.
 
 All key files are read once at startup. If one of them is missing or invalid, the gateway does not start. To add or remove a proxy, edit the table and restart the gateway.
 

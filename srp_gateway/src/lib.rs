@@ -36,6 +36,7 @@ use tokio_util::sync::CancellationToken;
 
 mod auth;
 mod client_hello;
+mod connection_limit;
 mod endpoint;
 mod exposure;
 mod forward_tcp;
@@ -49,6 +50,7 @@ pub use auth::{AuthError, KeyError};
 pub use permissions::{AllowedPorts, AllowedServerNames};
 
 use auth::KeyStore;
+use connection_limit::ConnectionLimit;
 use endpoint::make_gateway_endpoint;
 use exposure::ExposureRules;
 use permissions::Permissions;
@@ -106,6 +108,7 @@ pub struct Gateway {
     handshake_timeout: Duration,
     /// One permit per connection that has not completed its handshake.
     pending_handshakes: Arc<Semaphore>,
+    max_connections_per_client: usize,
     syslog: Syslog,
 }
 
@@ -116,6 +119,10 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How many connections may be in the handshake at the same time. Further
 /// ones are refused, so strangers cannot use up the gateway's memory (SEC-4).
 pub const DEFAULT_MAX_PENDING_HANDSHAKES: usize = 256;
+
+/// How many TCP connections one client address may have open at the same time,
+/// so that one client cannot use up the gateway's memory (SEC-12).
+pub const DEFAULT_MAX_CONNECTIONS_PER_CLIENT: usize = 128;
 
 impl Gateway {
     /// Load the gateway's private key and the proxies' public keys, and bind
@@ -133,6 +140,7 @@ impl Gateway {
             permissions: Permissions::default(),
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             pending_handshakes: Arc::new(Semaphore::new(DEFAULT_MAX_PENDING_HANDSHAKES)),
+            max_connections_per_client: DEFAULT_MAX_CONNECTIONS_PER_CLIENT,
             syslog: Syslog::default(),
         })
     }
@@ -176,6 +184,13 @@ impl Gateway {
         self
     }
 
+    /// Change the limit of simultaneous TCP connections per client address
+    /// (default [`DEFAULT_MAX_CONNECTIONS_PER_CLIENT`]); 0 means no limit.
+    pub fn with_max_connections_per_client(mut self, max: usize) -> Self {
+        self.max_connections_per_client = max;
+        self
+    }
+
     /// Change the handshake timeout (default [`DEFAULT_HANDSHAKE_TIMEOUT`]).
     pub fn with_handshake_timeout(mut self, timeout: Duration) -> Self {
         self.handshake_timeout = timeout;
@@ -197,11 +212,13 @@ impl Gateway {
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), GatewayError> {
         info!("listening for proxies on {}/quic", self.local_addr()?);
 
+        let connection_limit = Arc::new(ConnectionLimit::new(self.max_connections_per_client));
         let context = Arc::new(SessionContext {
             keys: self.keys,
             exposure: ExposureRules {
                 permissions: self.permissions,
-                shared_ports: SharedPorts::default(),
+                shared_ports: SharedPorts::new(Arc::clone(&connection_limit)),
+                connection_limit,
             },
             handshake_timeout: self.handshake_timeout,
             syslog: self.syslog,

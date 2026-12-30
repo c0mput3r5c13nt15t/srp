@@ -3,6 +3,9 @@
 bind_addr = "{{ srp_gateway_bind_addr }}"
 bind_port = {{ srp_gateway_bind_port }}
 private_key = "keys/gateway.pem"
+{% if srp_gateway_max_connections_per_client is defined %}
+max_connections_per_client = {{ srp_gateway_max_connections_per_client }}
+{% endif %}
 
 [gateway.pubkeys]
 {% for proxy in srp_gateway_proxies %}

@@ -51,6 +51,7 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 | `auth.rs` | Gateway side of the challenge-response authentication (Ed25519, bound to the TLS session). `KeyStore`: the proxies' public keys, loaded once at startup. `AuthError`, `KeyError`. |
 | `permissions.rs` | `Permissions`: which ports and server names each proxy may expose. |
 | `shared_port.rs` | `SharedPorts`: TCP ports that several proxies share. Accepts the clients, finds the proxy for their server name and hands them to its forwarding loop. |
+| `connection_limit.rs` | `ConnectionLimit`: how many TCP connections each client address may have open. `LimitedListener`: a TCP listener that applies it, used for whole and shared ports. |
 | `client_hello.rs` | Reads a client's TLS `ClientHello` and extracts the server name, with the parser of `rustls`. Keeps the bytes for the application. |
 | `endpoint.rs` | QUIC server endpoint: self-signed certificate for the gateway's permanent key, transport settings. |
 | `forward_tcp.rs` | `TcpClients`: a proxy's clients, from its own or a shared port. Tunnels each over its own QUIC stream. |

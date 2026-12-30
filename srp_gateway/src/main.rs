@@ -18,7 +18,7 @@
 
 use anyhow::Result;
 use shared::{Args, config, logging, service};
-use srp_gateway::Gateway;
+use srp_gateway::{DEFAULT_MAX_CONNECTIONS_PER_CLIENT, Gateway};
 
 #[tokio::main]
 async fn main() -> Result<()> {
@@ -27,6 +27,9 @@ async fn main() -> Result<()> {
     logging::init_from(&args, config.logging.as_ref())?;
 
     let settings = config.gateway;
+    let max_connections_per_client = settings
+        .max_connections_per_client
+        .unwrap_or(DEFAULT_MAX_CONNECTIONS_PER_CLIENT);
     service::run(
         "gateway",
         config.healthchecks,
@@ -39,6 +42,7 @@ async fn main() -> Result<()> {
             )?
             .with_allowed_ports(settings.allowed_ports)?
             .with_allowed_server_names(settings.allowed_server_names)?
+            .with_max_connections_per_client(max_connections_per_client)
             .with_syslog(syslog)
             .run(shutdown)
             .await
