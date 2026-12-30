@@ -91,6 +91,8 @@ pub struct GatewaySettings {
     /// an entry may use any name.
     #[serde(default)]
     pub allowed_server_names: HashMap<String, Vec<ServerName>>,
+    /// Simultaneous TCP connections per client address; 0 means no limit.
+    pub max_connections_per_client: Option<usize>,
 }
 
 impl GatewaySettings {

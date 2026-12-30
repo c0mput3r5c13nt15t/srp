@@ -27,13 +27,13 @@ use shared::{
     traffic::{Flow, FlowResult, TunnelMonitor},
 };
 use std::{io, net::SocketAddr, sync::Arc, time::Duration};
-use tokio::{
-    net::{TcpListener, TcpStream},
-    task::JoinSet,
-};
+use tokio::{net::TcpStream, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
-use crate::shared_port::SharedPortClients;
+use crate::{
+    connection_limit::{ConnectionPermit, LimitedListener},
+    shared_port::SharedPortClients,
+};
 
 /// Pause after a failed `accept`. The usual cause is that the process has no
 /// file descriptors left. The waiting client stays in the queue, so an
@@ -46,12 +46,14 @@ pub(crate) struct TcpClient {
     pub peer: SocketAddr,
     /// Bytes already read from `stream`.
     pub received: Vec<u8>,
+    /// Held for as long as the connection is open.
+    pub permit: ConnectionPermit,
 }
 
 /// Where a proxy's clients come from.
 pub(crate) enum TcpClients {
     /// Everyone who connects to the port.
-    WholePort(TcpListener),
+    WholePort(LimitedListener),
     /// Those who ask for one of the proxy's server names.
     SharedPort(SharedPortClients),
 }
@@ -60,11 +62,12 @@ impl TcpClients {
     async fn accept(&mut self) -> io::Result<TcpClient> {
         match self {
             Self::WholePort(listener) => {
-                let (stream, peer) = listener.accept().await?;
+                let (stream, peer, permit) = listener.accept().await?;
                 Ok(TcpClient {
                     stream,
                     peer,
                     received: Vec::new(),
+                    permit,
                 })
             }
             Self::SharedPort(clients) => clients.accept().await,
@@ -140,15 +143,21 @@ pub(crate) async fn forward_tcp(
 
 /// Forward one client connection over its own QUIC stream.
 async fn tunnel_client(connection: Connection, client: TcpClient, mut flow: Flow) -> Result<()> {
+    let TcpClient {
+        stream,
+        received,
+        permit: _permit,
+        ..
+    } = client;
     flow.set_result(FlowResult::Aborted);
     let (mut send, recv) = connection.open_bi().await?;
     flow.set_id(send.id().index());
     tcp_relay::announce(&mut send).await?;
     let (count_in, count_out) = (|n| flow.count_in(n), |n| flow.count_out(n));
     tcp_relay::relay_after(
-        &client.received,
+        &received,
         &connection,
-        client.stream,
+        stream,
         send,
         recv,
         count_in,

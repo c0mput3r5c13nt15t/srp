@@ -60,3 +60,4 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-26 | Security | Someone fails to log in → the syslog server learns address and reason, and a crafted proxy name cannot forge an event | e2e `failed_logins_are_reported_with_the_address` |
 | Q-27 | Security, Operability | A flood of connections → at most `max_messages_per_minute` events of that kind, others still arrive, the rest is counted | unit test `flood_is_limited_reported_and_does_not_hide_other_events` |
 | Q-28 | Reliability | The syslog server hangs or is unreachable → forwarding and shutdown are not delayed, memory stays bounded | e2e `tunnel_works_while_the_syslog_server_hangs`; unit test `unreachable_server_neither_blocks_nor_uses_up_memory` |
+| Q-34 | Security | One client opens more than 128 TCP connections → the further ones are closed, and it is served again after closing some | `testing/netns-e2e.sh` (CI); unit tests of `connection_limit` |

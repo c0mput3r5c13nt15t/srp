@@ -153,6 +153,7 @@ For each additional service, create a key pair, add the public key to `[gateway.
 | HTTPS clients fail with `unrecognized name` | No connected proxy has this name in `server_names`, see [Several HTTPS services on one port](sni-routing.md#troubleshooting). |
 | Gateway does not start: `cannot load proxy public keys` (`cannot read public key file …` or `invalid public key in …`) | A path in `[gateway.pubkeys]` is wrong or not readable for the `srp` user. Relative paths start from `/etc/srp`. |
 | Clients get a connection that is reset at once | The proxy cannot reach the application. Check `app_addr`/`app_port` from the proxy host (`curl http://127.0.0.1:8000/`). |
+| Some connections are closed at once, and the gateway logs `too many connections from …` | Many clients share one address. Raise [`max_connections_per_client`](configuration.md#connections-per-client). |
 | Large UDP packets are lost | Datagrams above about 1200 bytes do not fit through the tunnel (see [limitations](README.md#limitations-of-version-1)). The gateway and proxy logs show a warning. |
 
 Start both components with `--debug` (see [systemd: customise](systemd.md#customise)) for more detail.

@@ -40,7 +40,7 @@ use shared::{
 use thiserror::Error;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
-    net::{TcpListener, UdpSocket},
+    net::UdpSocket,
     sync::{OwnedSemaphorePermit, Semaphore},
     task::JoinSet,
 };
@@ -48,6 +48,7 @@ use tokio_util::sync::CancellationToken;
 
 mod auth;
 mod client_hello;
+mod connection_limit;
 mod endpoint;
 mod forward_tcp;
 mod forward_udp;
@@ -56,6 +57,7 @@ mod shared_port;
 
 pub use auth::{AuthError, KeyError};
 use auth::{KeyStore, authenticate_proxy};
+use connection_limit::{ConnectionLimit, LimitedListener};
 use endpoint::make_gateway_endpoint;
 use forward_tcp::{TcpClients, forward_tcp};
 use forward_udp::forward_udp;
@@ -165,6 +167,7 @@ pub struct Gateway {
     handshake_timeout: Duration,
     /// One permit per connection that has not completed its handshake.
     pending_handshakes: Arc<Semaphore>,
+    max_connections_per_client: usize,
     syslog: Syslog,
 }
 
@@ -175,6 +178,10 @@ pub const DEFAULT_HANDSHAKE_TIMEOUT: Duration = Duration::from_secs(10);
 /// How many connections may be in the handshake at the same time. Further
 /// ones are refused, so strangers cannot use up the gateway's memory (SEC-4).
 pub const DEFAULT_MAX_PENDING_HANDSHAKES: usize = 256;
+
+/// How many TCP connections one client address may have open at the same time,
+/// so that one client cannot use up the gateway's memory (SEC-12).
+pub const DEFAULT_MAX_CONNECTIONS_PER_CLIENT: usize = 128;
 
 impl Gateway {
     /// Load the gateway's private key and the proxies' public keys, and bind
@@ -192,6 +199,7 @@ impl Gateway {
             permissions: Permissions::default(),
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             pending_handshakes: Arc::new(Semaphore::new(DEFAULT_MAX_PENDING_HANDSHAKES)),
+            max_connections_per_client: DEFAULT_MAX_CONNECTIONS_PER_CLIENT,
             syslog: Syslog::default(),
         })
     }
@@ -235,6 +243,13 @@ impl Gateway {
         self
     }
 
+    /// Change the limit of simultaneous TCP connections per client address
+    /// (default [`DEFAULT_MAX_CONNECTIONS_PER_CLIENT`]); 0 means no limit.
+    pub fn with_max_connections_per_client(mut self, max: usize) -> Self {
+        self.max_connections_per_client = max;
+        self
+    }
+
     /// Change the handshake timeout (default [`DEFAULT_HANDSHAKE_TIMEOUT`]).
     pub fn with_handshake_timeout(mut self, timeout: Duration) -> Self {
         self.handshake_timeout = timeout;
@@ -256,9 +271,11 @@ impl Gateway {
     pub async fn run(self, shutdown: CancellationToken) -> Result<(), GatewayError> {
         info!("listening for proxies on {}/quic", self.local_addr()?);
 
-        let exposure = Arc::new(ExposureRules {
+        let connection_limit = Arc::new(ConnectionLimit::new(self.max_connections_per_client));
+        let exposure = Arc::new(Exposure {
             permissions: self.permissions,
-            shared_ports: SharedPorts::default(),
+            shared_ports: SharedPorts::new(Arc::clone(&connection_limit)),
+            connection_limit,
         });
         let mut tasks = JoinSet::new();
         loop {
@@ -322,7 +339,7 @@ impl Gateway {
 async fn serve_proxy(
     connection: Connection,
     keys: &KeyStore,
-    exposure: &ExposureRules,
+    exposure: &Exposure,
     handshake_timeout: Duration,
     pending: OwnedSemaphorePermit,
     syslog: Syslog,
@@ -388,10 +405,11 @@ async fn serve_proxy(
 const CLOSE_SHUTDOWN: VarInt = VarInt::from_u32(0);
 const CLOSE_HANDSHAKE_FAILED: VarInt = VarInt::from_u32(1);
 
-/// What decides whether a proxy gets the port it asks for.
-struct ExposureRules {
+/// What the gateway needs to open the port a proxy asks for.
+struct Exposure {
     permissions: Permissions,
     shared_ports: SharedPorts,
+    connection_limit: Arc<ConnectionLimit>,
 }
 
 /// The port the gateway opened for a proxy.
@@ -406,7 +424,7 @@ enum Exposed {
 async fn handshake(
     connection: &Connection,
     keys: &KeyStore,
-    exposure: &ExposureRules,
+    exposure: &Exposure,
 ) -> Result<(String, ProxyConfigRequest, Exposed), HandshakeError> {
     let binding = channel_binding(connection)?;
     let (mut send, mut recv) = connection.accept_bi().await?;
@@ -469,7 +487,7 @@ async fn expose_requested_port<R, W>(
     recv: &mut R,
     send: &mut W,
     proxy: &str,
-    exposure: &ExposureRules,
+    exposure: &Exposure,
 ) -> Result<(ProxyConfigRequest, Exposed), ProtocolError>
 where
     R: AsyncRead + Unpin,
@@ -481,7 +499,7 @@ where
     let addr = exposed_addr(&request);
     let protocol = request.protocol;
     let bound = match exposure.permissions.check(proxy, &request) {
-        Ok(()) => open_port(addr, request.clone(), &exposure.shared_ports).await,
+        Ok(()) => open_port(addr, request.clone(), exposure).await,
         Err(denied) => Err(denied.to_string()),
     };
 
@@ -504,14 +522,17 @@ where
 async fn open_port(
     addr: SocketAddr,
     request: ProxyConfigRequest,
-    shared_ports: &SharedPorts,
+    exposure: &Exposure,
 ) -> Result<Exposed, String> {
     match (request.protocol, request.server_names) {
-        (Protocol::Tcp, names) if names.is_empty() => TcpListener::bind(addr)
-            .await
-            .map(|listener| Exposed::Tcp(TcpClients::WholePort(listener)))
-            .map_err(|e| e.to_string()),
-        (Protocol::Tcp, names) => shared_ports
+        (Protocol::Tcp, names) if names.is_empty() => {
+            LimitedListener::bind(addr, Arc::clone(&exposure.connection_limit))
+                .await
+                .map(|listener| Exposed::Tcp(TcpClients::WholePort(listener)))
+                .map_err(|e| e.to_string())
+        }
+        (Protocol::Tcp, names) => exposure
+            .shared_ports
             .join(addr, names)
             .await
             .map(|clients| Exposed::Tcp(TcpClients::SharedPort(clients)))

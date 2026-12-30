@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Gateway and proxy of the same version always work together.
 
+## 1.2.0
+
+- One client address can have at most 128 TCP connections open at the same time, so that it cannot use up the gateway's memory. If many clients reach your gateway through one address (load balancer, CDN, rootless Docker), raise the new option [`max_connections_per_client`](docs/user/configuration.md#connections-per-client).
+
 ## 1.1.0
 
 - Several HTTPS services can share one port: the gateway picks the proxy by the server name (SNI). New options `server_names` (proxy) and `allowed_server_names` (gateway), see the [user guide](docs/user/sni-routing.md). Update the gateway before you use `server_names`.

@@ -4,6 +4,9 @@ bind_addr = "0.0.0.0"
 bind_port = 7000
 # The gateway's own key, relative to /app in the container.
 private_key = "keys/gateway.pem"
+# TCP connections per client address (default 128). Raise it if the clients
+# reach the container through one address, e.g. with rootless Docker.
+# max_connections_per_client = 128
 
 # Proxy name = public key, relative to /app in the container.
 [gateway.pubkeys]

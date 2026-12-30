@@ -15,8 +15,9 @@
 #   172.25.0.9 (syslog :5514)                                        .26.0.5 (UDP echo :5353)
 #
 # Checks TCP (HTTP via the tunnel), UDP (echo via the tunnel), SNI routing
-# (two HTTPS applications on one port) and the syslog events, and that gateway
-# and UDP proxy survive running out of file descriptors.
+# (two HTTPS applications on one port) and the syslog events, the limit of
+# connections per client, and that gateway and UDP proxy survive running out of
+# file descriptors.
 #
 # Usage: testing/netns-e2e.sh [BIN_DIR]    (default: target/debug)
 # Needs: unshare, nsenter, prlimit (util-linux), ip (iproute2), python3, curl, openssl.
@@ -207,6 +208,34 @@ while True:
         break
     if time.time() > deadline:
         raise SystemExit("syslog: no matching FLOW events of gateway and proxy")
+    time.sleep(0.2)
+print("    ok")
+EOF
+
+step "connection limit: one client cannot use up the gateway's memory (SEC-12)"
+python3 - <<'EOF'
+import select, socket, time
+
+LIMIT = 128  # default of max_connections_per_client
+clients = [socket.create_connection(("172.25.0.2", 8080)) for _ in range(LIMIT + 20)]
+time.sleep(1)
+# The application waits for a request, so only closed connections are readable.
+closed, _, _ = select.select(clients, [], [], 0)
+assert len(closed) == 20, f"{len(closed)} connections were closed instead of 20"
+
+for client in clients:
+    client.close()
+deadline = time.time() + 15
+while True:
+    client = socket.create_connection(("172.25.0.2", 8080), timeout=2)
+    try:
+        client.sendall(b"GET / HTTP/1.0\r\n\r\n")
+        if client.recv(100).startswith(b"HTTP/1.0 200"):
+            break
+    except OSError:
+        pass
+    if time.time() > deadline:
+        raise SystemExit("the client was not admitted again after closing its connections")
     time.sleep(0.2)
 print("    ok")
 EOF

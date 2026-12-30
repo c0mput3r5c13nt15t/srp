@@ -110,3 +110,21 @@ The system is not limited to HTTP-style traffic. It supports both stream-based a
 - Events are unencrypted. For a remote syslog server, a local rsyslog has to forward them over TLS (SEC-11 in chapter 11).
 - Events can be lost if the syslog server is down for long. They are for monitoring, not an audit trail.
 - Counting the bytes had no measurable effect on throughput or round trip (`testing/benchmark.py`, 29 December 2026, 4 cores: medians of two runs 2.64 and 2.59 Gbit/s before, 2.53 and 2.62 after; round trip 130 and 127 µs before, 123 and 130 µs after). This was measured without a `[syslog]` section.
+
+## Decision 18: limit TCP connections per client address
+
+**Context:** QUIC lets the gateway receive up to 1.25 MB per client connection before the client has taken the data. If the client does not read, the gateway keeps it. With 100 such downloads, the gateway used about 300 MB instead of 10 MB, and a tunnel allows 4,096 connections. A single client could therefore exhaust the memory of a small server and stop all tunnels (SEC-12).
+
+**Alternatives:**
+
+- *A limit for the data of a whole tunnel:* bounds the memory, but clients that do not read would use up the shared limit and block all others.
+- *Smaller windows:* less memory per client, but every connection becomes slower over long distances (PERF-1).
+- *Ending connections that make no progress:* also ends downloads that a user has paused, and an attacker avoids it by reading very slowly.
+
+**Decision:** a client address may have at most 128 TCP connections open at the same time, counted over all tunnels. The operator can change the limit or turn it off (`max_connections_per_client`). Connections from the gateway host itself are exempt, because a local web server may forward many clients.
+
+**Consequences:**
+
+- One address can occupy about 350 MB at most: 400 downloads that nobody reads took 349 MB instead of 703 MB. An attacker with many addresses is not stopped (SEC-12 in chapter 11).
+- Operators whose clients share one address, for example behind a CDN, have to raise the limit. A warning in the log points to it.
+- The gateway still does not look at the traffic (decision 3); it only counts connections.
