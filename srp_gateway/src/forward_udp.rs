@@ -18,7 +18,7 @@
 
 //! Gateway side of UDP forwarding: datagrams from clients on the exposed
 //! port are tagged with a per-client id and sent as QUIC datagrams
-//! (see `shared::datagram`).
+//! (see `shared::datagram` and `shared::fragmentation`).
 
 use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
 
@@ -31,6 +31,7 @@ use shared::{
         self, CLIENT_IDLE_TIMEOUT, CLIENT_SWEEP_INTERVAL, ClientId, MAX_CLIENTS, RECV_RETRY_DELAY,
         UDP_BUFFER_SIZE_BYTES,
     },
+    fragmentation,
     traffic::{Flow, FlowResult, TunnelMonitor},
 };
 use tokio::{net::UdpSocket, time::Instant};
@@ -47,10 +48,11 @@ pub async fn forward_udp(
     let mut buf = vec![0u8; UDP_BUFFER_SIZE_BYTES];
     let mut clients = Clients::new(MAX_CLIENTS, Arc::clone(monitor));
     let mut sweep = tokio::time::interval(CLIENT_SWEEP_INTERVAL);
-    let mut warned_too_large = false;
+    let mut sender = fragmentation::Sender::default();
+    let mut receiver = fragmentation::Receiver::default();
 
     info!(
-        "[udp] max datagram size through the tunnel: {:?}",
+        "[udp] larger datagrams are sent in fragments; QUIC datagram size at the start: {:?}",
         connection.max_datagram_size()
     );
 
@@ -87,18 +89,8 @@ pub async fn forward_udp(
                 let Some((id, client)) = clients.by_addr(addr, Instant::now()) else {
                     continue;
                 };
-                match connection.send_datagram(datagram::encode(id, &buf[..len])) {
+                match sender.send(&connection, datagram::encode(id, &buf[..len])) {
                     Ok(()) => client.flow.count_in(len),
-                    Err(SendDatagramError::TooLarge) => {
-                        // BUG-7: QUIC datagrams must fit into one packet.
-                        if !warned_too_large {
-                            warn!(
-                                "[udp] dropping datagrams larger than {:?} bytes (from {addr}: {len} bytes)",
-                                connection.max_datagram_size().map(|m| m - datagram::HEADER_SIZE)
-                            );
-                            warned_too_large = true;
-                        }
-                    }
                     Err(SendDatagramError::ConnectionLost(_)) => break,
                     Err(e) => debug!("[udp] cannot forward datagram from {addr}: {e}"),
                 }
@@ -115,7 +107,15 @@ pub async fn forward_udp(
                     }
                 };
                 // BUG-6: a malformed datagram is dropped, it does not end the tunnel.
-                let (id, payload) = match datagram::decode(&data) {
+                let message = match receiver.receive(data) {
+                    Ok(Some(message)) => message,
+                    Ok(None) => continue, // more fragments to come
+                    Err(e) => {
+                        warn!("[udp] dropping malformed fragment from proxy: {e}");
+                        continue;
+                    }
+                };
+                let (id, payload) = match datagram::decode(&message) {
                     Ok(v) => v,
                     Err(e) => {
                         warn!("[udp] dropping malformed datagram from proxy: {e}");

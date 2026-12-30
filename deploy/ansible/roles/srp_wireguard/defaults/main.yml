@@ -1,0 +1,5 @@
+---
+# Address of the server inside the VPN, and the network of the VPN.
+srp_wireguard_address: 10.8.0.1/24
+# UDP port of the WireGuard server; the app_port of its entry in srp_services.
+srp_wireguard_port: 51820

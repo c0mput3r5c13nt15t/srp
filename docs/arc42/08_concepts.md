@@ -6,12 +6,12 @@
 - The proxy signs `context ‖ nonce ‖ channel binding`. The channel binding is derived from the TLS session of the QUIC connection (TLS exporter), so a signature cannot be relayed into another session (chapter 9, decision 7).
 - **No information leaks:** a proxy that fails to authenticate only learns *that* it failed. Unknown names and wrong signatures get the same answer and take the same time (a random placeholder key is verified for unknown names). Signatures are checked with `verify_strict`, which rejects weak keys.
 - **Authorization:** the gateway config can limit the ports each proxy may expose (`[gateway.allowed_ports]`) and the server names it may use on shared ports (`[gateway.allowed_server_names]`). A proxy limited to certain names cannot expose a whole port. A proxy without a public key in one of these tables is a startup error, so a typo cannot silently remove a limit.
-- **Limits against abuse:** the handshake must finish within 10 s, and at most 256 connections may be in the handshake at once. UDP client state is limited to 4,096 clients per tunnel with a 120 s idle timeout. Control messages are limited to 64 KiB. On a shared port, a client must send its `ClientHello` (at most 16 KiB) within 10 s, and at most 1,024 clients per port may be in this phase. One client address may have 128 TCP connections open (`max_connections_per_client`; chapter 9, decision 18).
+- **Limits against abuse:** the handshake must finish within 10 s, and at most 256 connections may be in the handshake at once. UDP client state is limited to 4,096 clients per tunnel with a 120 s idle timeout, and at most 64 incomplete datagrams (about 4 MiB) are kept per tunnel. Control messages are limited to 64 KiB. On a shared port, a client must send its `ClientHello` (at most 16 KiB) within 10 s, and at most 1,024 clients per port may be in this phase. One client address may have 128 TCP connections open (`max_connections_per_client`; chapter 9, decision 18).
 - **Gateway authentication:** the gateway has its own Ed25519 key pair (`private_key`). The proxy knows the public key (`gateway_pubkey`) and refuses every other gateway during the TLS handshake, before it sends its name (chapter 9, decision 10).
 
 ## 8.2 Transparency
 
-The gateway never changes application traffic and cannot decrypt it. TCP bytes and UDP payloads are forwarded unchanged; TLS between client and application is end-to-end. The only framing is the 8-byte client id in front of each UDP datagram inside the tunnel.
+The gateway never changes application traffic and cannot decrypt it. TCP bytes and UDP payloads are forwarded unchanged; TLS between client and application is end-to-end. The only framing is inside the tunnel: an 8-byte client id in front of each UDP datagram, and a 6-byte header on each fragment of a datagram that is too large for one QUIC packet.
 
 The gateway reads traffic in one case only: on ports shared by server name, it parses the TLS `ClientHello`, which every client sends unencrypted, and then forwards it unchanged (chapter 9, decision 12). Ports that belong to one proxy are forwarded unread.
 
@@ -26,6 +26,7 @@ The gateway reads traffic in one case only: on ports shared by server name, it p
 
 - Both binaries run through `shared::service::run`: SIGINT (Ctrl+C) or SIGTERM (`systemctl stop`, `docker stop`) cancels a `CancellationToken`, which every loop checks in its `tokio::select!`. Child tasks live in `JoinSet`s, which are reaped while running and drained on shutdown.
 - The proxy exits with an **error** when it loses the tunnel and with success only when it is stopped on purpose. Reconnecting is left to the supervisor (systemd `Restart=on-failure`, Docker `restart: unless-stopped`).
+- The gateway uses one thread per CPU core, the proxy a single one (chapter 9, decision 17). Tasks must therefore never block their thread: in the proxy, that would stop all clients.
 
 ## 8.5 Logging and monitoring
 
@@ -47,7 +48,8 @@ Explicit TOML files, one per component (chapter 9, decision 4). Relative paths i
 | Unit tests | next to the code | protocol codec (over in-memory pipes), authentication incl. attack scenarios, permissions, server names, `ClientHello` parsing (with messages of a real TLS client), config files, UDP client table, syslog format, limits and reconnect, CLI |
 | In-process end-to-end | `e2e_tests/` | gateway, proxy and echo application on 127.0.0.1: TCP, UDP, SNI routing with real TLS connections, rejections, timeouts, shutdown, limits, syslog events |
 | Real binaries across networks | `testing/netns-e2e.sh` | three network namespaces with the Docker configs and a syslog server, in CI |
-| Automatic deployment | `testing/ansible/run.sh` | installs gateway and proxies with the Ansible playbook and real systemd, checks the tunnels on port 80 and on a shared port 443, and that a second run changes nothing, in CI |
+| VPN | `testing/wireguard-e2e.sh` | standard WireGuard server and client through the real binaries: transfer in both directions with the default MTU, a path that gets narrower, no readable content on the gateway, unknown keys, in CI |
+| Automatic deployment | `testing/ansible/run.sh` | installs gateway and proxies with the Ansible playbook and real systemd, checks the tunnels on port 80 and on a shared port 443, a WireGuard client, and that a second run changes nothing, in CI |
 | Docker | `testing/compose.yml` | the same topology with the Docker images |
 
 **Coverage:** the unit and in-process tests run 87 % of all lines (`cargo llvm-cov --workspace --ignore-filename-regex e2e_tests`, 22 December 2026, version 1.0.0; the unit test code itself counts too). Not covered are mainly the two `main.rs` files and the log setup; `testing/netns-e2e.sh` runs those with the real binaries.

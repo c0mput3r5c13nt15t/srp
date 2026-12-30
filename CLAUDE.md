@@ -88,18 +88,19 @@ Before you say a change is done, `cargo fmt --all --check`, `cargo clippy … -D
 - **Known bugs** are documented as tests with `#[ignore = "<ID>: …"]`. When you fix the bug, remove the `ignore`. `cargo test -p e2e_tests -- --ignored` shows what is still broken.
 - Every config file in `examples/`, `testing/` and `deploy/` is parsed by a unit test in `shared/src/config.rs`. Add new example files there.
 - **Real binaries across networks**: `testing/netns-e2e.sh` runs gateway, proxies and applications in three network namespaces, using the Docker configs `testing/*.toml`. It checks TCP, UDP, SNI routing and the syslog events. It needs no Docker and no root (`cargo build` first). CI runs it in the job `e2e-netns`.
+- **VPN**: `testing/wireguard-e2e.sh` runs a standard WireGuard server and client through the real binaries. It needs `wg`, `iptables`, `ethtool` and WireGuard in the kernel or `wireguard-go`. Also in the job `e2e-netns`.
 - Docker setup with the same topology: `cd testing && docker compose up --build`, then `curl http://127.0.0.1:8080/`.
 - **Ansible playbook**: `testing/ansible/run.sh` installs both components on the machine it runs on (root, systemd). Use it only on a throwaway machine; CI runs it in the job `ansible`.
 
 ## Code map
 
 See [arc42 ch. 5](docs/arc42/05_building_block_view.md) for the building blocks and the role of each module. In short:
-`shared::{protocol, datagram, client_table, tcp_relay, config, cli, logging, healthchecks, traffic, syslog, service, server_name, quic, tasks}`,
-`srp_gateway::{lib (Gateway), session, handshake, exposure, auth, permissions, shared_port, client_hello, endpoint, forward_tcp, forward_udp}`,
+`shared::{protocol, datagram, fragmentation, client_table, tcp_relay, config, cli, logging, healthchecks, traffic, syslog, service, server_name, quic, tasks}`,
+`srp_gateway::{lib (Gateway), session, handshake, exposure, auth, permissions, connection_limit, shared_port, client_hello, endpoint, forward_tcp, forward_udp}`,
 `srp_proxy::{lib (run_proxy, ProxyOptions), gateway_verification, forward_tcp, forward_udp}`.
 Each `main.rs` only loads the config and calls `shared::service::run`.
 
-Other folders: `docs/arc42/` (architecture), `docs/user/` (user guide: installation, deployment, configuration, SNI routing, keys, monitoring, systemd, Docker), `deploy/` (systemd units, Docker Compose files, Ansible playbook for real deployments), `examples/` (local example configs and sample keys), `testing/` (Docker and network-namespace test setups). `docs/` is published as a website with mdBook (`docs/book.toml`, `docs/SUMMARY.md`); add new pages to `SUMMARY.md`.
+Other folders: `docs/arc42/` (architecture), `docs/user/` (user guide: installation, deployment, configuration, SNI routing, keys, monitoring, systemd, Docker, Ansible, VPN), `deploy/` (systemd units, Docker Compose files, Ansible playbook for real deployments), `examples/` (local example configs and sample keys), `testing/` (Docker and network-namespace test setups). `docs/` is published as a website with mdBook (`docs/book.toml`, `docs/SUMMARY.md`); add new pages to `SUMMARY.md`.
 
 ## Wire protocol
 

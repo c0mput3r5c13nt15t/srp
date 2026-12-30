@@ -22,6 +22,7 @@ pub mod cli;
 pub mod client_table;
 pub mod config;
 pub mod datagram;
+pub mod fragmentation;
 pub mod healthchecks;
 pub mod logging;
 pub mod protocol;

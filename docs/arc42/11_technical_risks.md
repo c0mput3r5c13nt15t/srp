@@ -1,6 +1,6 @@
 # Risks and Technical Debts
 
-This chapter lists what is still open in version 1.1 and, in section 11.2, the problems that were found and fixed on the way there. Most of them come from a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0.
+This chapter lists what is still open in version 1.2 and, in section 11.2, the problems that were found and fixed on the way there. Most of them come from a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0.
 
 Priority: **P0** = fix immediately, **P1** = fix before the next release, **P2** = should fix, **P3** = nice to have.
 
@@ -16,12 +16,11 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | SEC-10 | P2 | **New clients of a shared port can be delayed.** At most 1,024 clients per shared port may be waiting to be identified, for at most 10 s each. An attacker needs at least 8 addresses to keep all places busy (SEC-12), which delays new clients on this port. Established connections and other ports are not affected. | Lower the limit per source address (SEC-12) for this phase. |
 | SEC-11 | P3 | **Syslog is not encrypted.** Events contain client addresses and proxy names, and anyone on the path to the syslog server can read or forge them. The user guide recommends a server on the same host or in a trusted network. | Syslog over TLS (RFC 5425). |
 | SEC-12 | P2 | **Many clients can use up memory together.** The gateway buffers up to about 3 MB for each client that reads more slowly than the application sends. One address is limited to 128 connections (about 350 MB), but an attacker with several addresses can still exhaust a small server. | Limit the memory of all clients together, by ending the connections that have been stuck for longest. |
-| BUG-7 | P2 | **Large UDP datagrams are dropped.** A UDP datagram must fit into one QUIC packet (about 1,200 bytes). Larger ones are dropped; this is logged once per tunnel. | Send large datagrams over streams, or split them. |
 | BUG-8 | P2 | **No built-in reconnect.** The proxy exits with an error when the tunnel is lost and relies on systemd or Docker to restart it (chapter 9, decision 8). They cannot tell a wrong configuration from an outage, so a misconfigured proxy is restarted every 5 s, too. | Reconnect loop with increasing delays; separate exit code for configuration errors. |
 | BUG-12 | P3 | **Relative paths depend on the working directory**, not on the location of the config file. Documented in the user guide; a change would break existing setups. | Resolve paths relative to the config file in the next major version. |
-| PERF-1 | P2 | **Flow-control windows are not tuned.** QUIC's defaults limit the throughput of a single connection over long distances ([benchmark](../benchmark.md)). | Larger `stream_receive_window`, `receive_window` and `send_window`, measured before and after (#35). |
+| PERF-1 | P2 | **One connection is slow over long distances.** QUIC's default window of 1.25 MB per stream limits it to about 180 Mbit/s at a round trip of 50 ms, and to more on shorter paths. Several connections together are faster. Larger windows were measured and rejected for now (chapter 9, decision 17). | Limit the memory of all clients together (SEC-12), then use larger windows. |
+| PERF-6 | P3 | **Uploads gain little from the single thread in the proxy.** The gateway hands packets over between its threads. | One thread per tunnel in the gateway, instead of one pool for all. |
 | PERF-3 | P3 | The UDP path copies every datagram once more than necessary. | Read directly into the buffer that is sent. |
-| PERF-4 | P3 | TCP data is copied in chunks of 8 KiB. | Larger buffers, measured with the benchmark. |
 | TD-4 | P3 | The forwarding loops use `anyhow` internally. All library APIs have typed errors (#57). | Typed errors there, too. |
 | TD-6 | P2 | **IPv4 addresses only.** Host names, such as Docker service names, cannot be used as `app_addr`. | Accept host names and resolve them. |
 | TD-9 | P3 | `rustls::crypto::ring::default_provider` is deprecated since rustls 0.23.48 (no post-quantum key exchange). The warning is suppressed in `srp_proxy::crypto_provider`. | Decide between `aws-lc-rs`, which needs a C toolchain, and keeping `ring`, for both binaries. |
@@ -55,6 +54,7 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | BUG-4 | P1 | The gateway checked whether a port was free, but bound it only after it had confirmed the tunnel. The bind could still fail. | The port is bound before the answer is sent. |
 | BUG-5 | P2 | Peers in the handshake could delay a shutdown of the gateway. | The handshake reacts to the shutdown signal. |
 | BUG-6 | P2 | One malformed datagram ended the whole UDP tunnel. | The datagram is logged and dropped. |
+| BUG-7 | P2 | UDP datagrams above 1,406 bytes were dropped, and temporarily above 1,154 bytes after packet loss. A WireGuard VPN with default settings connected, but transfers hung. | Large datagrams are split (chapter 9, decision 15). Tests `udp_datagrams_larger_than_a_quic_packet_arrive` and `testing/wireguard-e2e.sh`. |
 | BUG-9 | P2 | Conflicting log flags were accepted, help texts and `--version` were missing (#60). | Defined with `clap`. |
 | BUG-10 | P3 | Starting two proxies in one process caused a panic. | An installed crypto provider is kept. |
 | BUG-11 | P3 | CI uploaded a file that did not exist. | Path corrected. |
@@ -77,6 +77,7 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | PERF-1 | P2 | A tunnel could only carry 100 TCP connections at a time. | 4,096 connections, and keep-alives. Remaining: section 11.1. |
 | PERF-2 | P2 | Every login read a key file inside the async runtime. | Loaded at startup, see SEC-3. |
 | PERF-3 | P3 | The queue for UDP answers could grow without limit. | Bounded queue. Remaining: section 11.1. |
+| PERF-4 | P3 | TCP data was copied in chunks of 8 KiB. | Chunks of 32 KiB (chapter 9, decision 17). |
 | PERF-5 | P3 | CI and Docker builds compiled everything from scratch. | Build caches. |
 | TD-1 | P1 | There were no tests (#24). | Unit tests, in-process end-to-end tests (`e2e_tests/`), and tests of the real binaries across network namespaces (`testing/netns-e2e.sh`). |
 | TD-2 | P1 | The handshake was implemented twice, in both `main.rs` files (#55, #56). | `shared::protocol`. |

@@ -4,6 +4,11 @@ Versions follow [Semantic Versioning](https://semver.org). Gateway and proxy of 
 
 ## 1.2.0
 
+**Update gateway and proxies together:** older versions do not understand the fragments of large UDP datagrams.
+
+- UDP datagrams of any size are forwarded. Until now, those above about 1,400 bytes were dropped (BUG-7).
+- Guide, Ansible role and automatic test for [VPN access with WireGuard](docs/user/wireguard.md).
+- Higher TCP throughput with less CPU time: about 80 % more for downloads and 10 % more for uploads on a server with 4 cores ([benchmark](docs/benchmark.md)). The programs are also about 25 % smaller.
 - One client address can have at most 128 TCP connections open at the same time, so that it cannot use up the gateway's memory. If many clients reach your gateway through one address (load balancer, CDN, rootless Docker), raise the new option [`max_connections_per_client`](docs/user/configuration.md#connections-per-client).
 - Fixed: a proxy that was stopped while connecting could block its own restart for up to 30 s, because the gateway kept its port.
 

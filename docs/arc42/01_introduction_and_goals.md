@@ -22,6 +22,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 + Automatic TLS certificates (letsencrypt certbot)
 + IDS/IPS integration: monitoring of the forwarded traffic with syslog
 + Several HTTPS services on one port (SNI routing)
++ VPN access for users, with existing WireGuard clients
 #### Won't have
 + Client application
 + Authentication of users at the gateway (chapter 9, decision 11)
@@ -53,7 +54,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Requirement | Priority | Status |
 |---|---|---|
 | Proxy TCP connections (incl. HTTP/HTTPS, end-to-end TLS) | Must | ✅ |
-| Proxy UDP connections | Must | ✅ (datagrams up to the QUIC datagram size, about 1,200 bytes, see BUG-7) |
+| Proxy UDP connections | Must | ✅ Datagrams of any size (since 1.2; chapter 9, decision 15) |
 | Secure authentication of proxies to the gateway | Must | ✅ Ed25519 challenge-response bound to the TLS session. The proxy also verifies the gateway's key |
 | Configurable logging | Must | ✅ stdout + optional log file |
 | Configuration via TOML, CLI | Must | ✅ |
@@ -62,13 +63,14 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Pre-built GNU/Linux binaries | Should | ✅ CI publishes binaries for every version and every commit on `main` |
 | Resilience to network interruptions | Should | ⚠️ Partly: the proxy exits with an error and is restarted by its supervisor (systemd, Docker); no built-in reconnect (BUG-8) |
 | Low resource demand | Should | ✅ |
-| Performance comparable to rathole/frp | Should | ⚠️ Partly: 2.4 Gbit/s on a small server and 5.3 Gbit/s on a laptop, close to rathole with encryption, 55 to 76 % of frp ([benchmark](../benchmark.md)) |
+| Performance comparable to rathole/frp | Should | ⚠️ Partly: on a small server, downloads are as fast as with rathole with encryption (3.7 Gbit/s) and reach 85 % of frp, uploads (2.5 Gbit/s) reach 79 % and 61 % ([benchmark](../benchmark.md)) |
 | High test coverage | Should | ✅ 87 % of all lines (chapter 8.7); unit tests, in-process e2e tests, network-namespace and Docker e2e |
 | Run as systemd service | Should | ✅ [Guide](../user/systemd.md) with unit files |
 | Docker images | Could | ✅ Published on `ghcr.io` for every version |
 | Automatic deployment (Ansible) | Could | ✅ [Playbook](../user/ansible.md) for gateway and proxies |
 | Several HTTPS services on one port | Could | ✅ since 1.1: SNI routing (chapter 9, decision 12) |
 | Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state, limited connections per client (SEC-4, SEC-6, SEC-12) |
+| VPN access for users (project proposal) | Could | ✅ since 1.2: with a standard WireGuard server next to the proxy (chapter 9, decision 16; [guide](../user/wireguard.md)) |
 | IDS/IPS integration | Could | ✅ since 1.1: gateway and proxy report connections, traffic and failed logins to a [syslog server](../user/monitoring.md) (chapter 9, decision 14). SRP does not detect or block attacks itself. |
 | Automatic TLS certificates | Could | ❌ Not planned for v1 |
 

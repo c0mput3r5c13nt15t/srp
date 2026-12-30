@@ -20,7 +20,9 @@ use anyhow::Result;
 use shared::{Args, config, logging, service};
 use srp_proxy::{ProxyOptions, run_proxy};
 
-#[tokio::main]
+// One thread is enough for one tunnel, and faster: with several, each packet
+// is handed over between them (arc42 chapter 9, decision 17).
+#[tokio::main(flavor = "current_thread")]
 async fn main() -> Result<()> {
     let args = Args::parse_args("srp_proxy");
     let config: config::ProxyConfig = config::load(&args.config)?;

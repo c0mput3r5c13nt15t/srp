@@ -317,6 +317,7 @@ mod tests {
             "testing/proxy-tls-app.toml",
             "testing/proxy-tls-www.toml",
             "testing/proxy-udp.toml",
+            "testing/proxy-wireguard.toml",
             "deploy/docker/proxy/proxy.toml",
         ] {
             let _: ProxyConfig = load(repo_file(file)).unwrap_or_else(|e| panic!("{file}: {e:?}"));

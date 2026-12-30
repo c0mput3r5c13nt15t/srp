@@ -73,7 +73,7 @@ The system is not limited to HTTP-style traffic. It supports both stream-based a
 
 **Decision:** SRP authenticates gateway and proxies, but not the users of a service. A client application is out of scope for v1 (chapter 1), and a login at the gateway would contradict decision 3, because the gateway would have to understand the application's protocol.
 
-**Consequences:** every exposed port is public. A service that must be restricted needs its own login, or a tool such as an authenticating web server next to it. The proposal's requirement is met only for proxies.
+**Consequences:** every exposed port is public. A service that must be restricted needs its own login, or a tool such as an authenticating web server next to it. Decision 16 adds a way to restrict access with a VPN.
 
 ## Decision 12: route by TLS server name on shared ports
 
@@ -110,6 +110,75 @@ The system is not limited to HTTP-style traffic. It supports both stream-based a
 - Events are unencrypted. For a remote syslog server, a local rsyslog has to forward them over TLS (SEC-11 in chapter 11).
 - Events can be lost if the syslog server is down for long. They are for monitoring, not an audit trail.
 - Counting the bytes had no measurable effect on throughput or round trip (`testing/benchmark.py`, 29 December 2026, 4 cores: medians of two runs 2.64 and 2.59 Gbit/s before, 2.53 and 2.62 after; round trip 130 and 127 µs before, 123 and 130 µs after). This was measured without a `[syslog]` section.
+
+## Decision 15: split UDP datagrams that do not fit into a QUIC packet
+
+**Context:** SRP sends each UDP datagram in a QUIC datagram, which must fit into one packet and cannot be split by QUIC (RFC 9221). On a normal internet path, that leaves 1,406 bytes:
+
+| | Bytes |
+|---|---|
+| Ethernet and most internet paths | 1,500 |
+| IP and UDP headers, for IPv6 (IPv4 needs 20 less) | − 48 |
+| Largest QUIC packet, found by path MTU discovery | = 1,452 |
+| QUIC header (1), connection id (8), packet number (4), authentication tag (16) | − 29 |
+| QUIC datagram header (upper bound assumed by `quinn`) | − 9 |
+| Client id of SRP | − 8 |
+| **Largest UDP payload** | **= 1,406** |
+
+The limit is lower on narrow paths (1,311 bytes at an MTU of 1,400). It also falls to 1,154 bytes for a minute or more when `quinn` takes packet loss for a narrower path, which we saw under full load without any real narrowing. Larger datagrams were dropped (BUG-7). A full WireGuard packet has 1,452 bytes by default, so a VPN connected, but transfers hung.
+
+**Alternatives:**
+
+- *Larger QUIC packets:* `quinn` could try up to 1,472 bytes over IPv4. That gains 20 bytes, and 46 are missing. More is only possible in networks with jumbo frames, not on the internet.
+- *QUIC streams for large datagrams:* streams repeat lost data and keep the order. WireGuard and most other UDP protocols do that themselves where they need it, and doing it twice adds delay.
+- *A smaller MTU in WireGuard:* solves it for WireGuard only, must be set by every user, and still fails whenever the limit falls.
+
+**Decision:** SRP splits such datagrams into fragments, each in its own QUIC datagram, and the other side puts them together (`shared::fragmentation`). Datagrams that fit are sent as before.
+
+**Consequences:** UDP datagrams of every size (up to 65,507 bytes) work, and a falling limit costs speed instead of the connection. A split datagram needs two or more packets and is lost if one of them is lost. In our measurement, a VPN reached 689 Mbit/s with WireGuard's default MTU and 854 Mbit/s with an MTU that avoids splitting ([guide](../user/wireguard.md#packet-size-mtu)). Versions before 1.2 do not understand fragments, so gateway and proxy must be updated together.
+
+## Decision 16: VPN access with a standard WireGuard server next to the proxy
+
+**Context:** the project proposal asks for services that only authenticated users can reach, for example through a VPN, and lists a VPN client for users as an optional feature. Decision 11 left this open. The gateway must not be able to read the traffic (decision 1).
+
+**Alternatives:**
+
+- *WireGuard inside `srp_proxy`:* one program and one config file, but SRP would contain a second security protocol, need the right to create network interfaces, and manage users.
+- *WireGuard on the gateway:* simple, but the gateway would decrypt all traffic.
+
+**Decision:** SRP does not contain a VPN. A standard WireGuard server runs on the proxy host as the application of a UDP proxy, and users use the standard WireGuard apps. SRP provides the [guide](../user/wireguard.md), an optional Ansible role and an automatic test of the whole path.
+
+**Consequences:** no new code in gateway or proxy, and the cryptography is WireGuard's. The gateway only sees encrypted packets, with the addresses of the devices, sizes and times. Users are managed in WireGuard's config, by their keys, not in SRP. The traffic between gateway and proxy is encrypted twice, which costs CPU time.
+
+## Decision 17: one thread in the proxy, and other results of the performance work
+
+**Context:** SRP was slower than rathole and frp (#35, [benchmark](../benchmark.md)). In a CPU profile of version 1.1.0, encryption took less than 10 % of the time. The largest entries were kernel functions for waking up and switching threads: each packet was handed over between the threads of the async runtime. We tried the following ideas one at a time, on a virtual machine with 4 cores. Security and reliability come before performance (chapter 1), so a gain alone was not enough.
+
+**Decision:** we keep what helps without a cost for the other quality goals.
+
+| Adopted | Effect |
+|---|---|
+| The proxy runs on a single thread. It has only one tunnel, whose packets QUIC processes one after the other anyway. | Downloads + 34 %, with 30 % less CPU time per byte. No loss for uploads, 8 connections at once, or 3 proxies at one gateway. |
+| Release builds are optimised across crates (`lto = "fat"`, `codegen-units = 1`). | Downloads + 9 %, uploads + 7 %, programs about 25 % smaller. `lto = "thin"` gave about half the total gain for downloads. |
+| TCP data is copied in chunks of 32 KiB instead of 8 KiB. | Downloads + 11 %, uploads unchanged. |
+
+Together, downloads rose from 2.38 to 4.26 Gbit/s and uploads from 2.30 to 2.52 Gbit/s, and CPU time per downloaded byte fell by almost half (medians of 6 alternating runs). In all measurements, single runs differed by 10 to 20 %.
+
+| Not adopted | Result | Reason |
+|---|---|---|
+| A single thread in the gateway, too | One upload + 48 %, but 3 tunnels at once − 29 % | The gateway serves many proxies, and one busy tunnel would slow down the others. |
+| Larger QUIC windows (8 MB per stream) | At a simulated round trip of 50 ms, 0.33 instead of 0.18 Gbit/s for one connection | Four times the memory for each client that does not read (SEC-12). Most home connections are slower than that. |
+| BBR congestion control | With larger windows, 0.66 instead of 0.33 Gbit/s at 50 ms; no gain without delay | `quinn` marks its implementation as experimental. |
+| Passing on QUIC's data without copying it | Not faster than 32 KiB chunks | More code |
+| AES-128 instead of AES-256, ChaCha20 | No difference; ChaCha20 23 % slower | |
+| Fewer acknowledgements, larger UDP socket buffers | No gain | |
+| Larger QUIC packets (9,000 and 65,000 bytes) | 16 to 22 % slower, and possible only in special networks | |
+
+**Consequences:**
+
+- Code in the proxy must not block its thread (chapter 8.4). A proxy cannot use more than one CPU core; several proxies, one per exposed port, still use several.
+- A release build takes 2:00 instead of 1:30 minutes on 4 cores.
+- The remaining gap has structural causes. rathole and frp use TCP, for which the kernel handles acknowledgements and passes on up to 64 KB at a time. QUIC does this work in the program, for packets of about 1,450 bytes ([study](https://arxiv.org/abs/2310.09423)). We keep QUIC (decision 2): without it, SRP would need its own multiplexing and encryption for TCP and UDP.
 
 ## Decision 18: limit TCP connections per client address
 
