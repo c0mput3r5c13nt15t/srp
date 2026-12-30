@@ -5,6 +5,7 @@ Versions follow [Semantic Versioning](https://semver.org). Gateway and proxy of 
 ## 1.2.0
 
 - Higher TCP throughput with less CPU time: about 80 % more for downloads and 10 % more for uploads on a server with 4 cores ([benchmark](docs/benchmark.md)). The programs are also about 25 % smaller.
+- Fixed: a proxy that was stopped while connecting could block its own restart for up to 30 s, because the gateway kept its port.
 
 ## 1.1.0
 
