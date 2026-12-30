@@ -44,7 +44,10 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 
 | Module | Responsibility |
 |---|---|
-| `lib.rs` | `Gateway::bind` / `local_addr` / `run`: accept loop. Per connection, `serve_proxy` runs the handshake (with timeout), binds the exposed TCP/UDP port before confirming it, and starts forwarding. `GatewayError`. |
+| `lib.rs` | `Gateway::bind` / `local_addr` / `run`: accept loop with a limit for pending handshakes. `GatewayError`. |
+| `session.rs` | `serve_proxy`: the session of one proxy. Runs the handshake (with timeout), then forwards traffic until the tunnel ends. |
+| `handshake.rs` | `handshake`: authentication, then the config request. `HandshakeError` and its report to syslog. |
+| `exposure.rs` | Opens the TCP/UDP port a proxy asks for, if `Permissions` allow it, *before* the request is confirmed. |
 | `auth.rs` | Gateway side of the challenge-response authentication (Ed25519, bound to the TLS session). `KeyStore`: the proxies' public keys, loaded once at startup. `AuthError`, `KeyError`. |
 | `permissions.rs` | `Permissions`: which ports and server names each proxy may expose. |
 | `shared_port.rs` | `SharedPorts`: TCP ports that several proxies share. Accepts the clients, finds the proxy for their server name and hands them to its forwarding loop. |
@@ -69,10 +72,12 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 | Module | Responsibility |
 |---|---|
 | `protocol` | Wire format of the control protocol: message types, one function per handshake step, the signed authentication message, `ProtocolError`. Generic over `AsyncRead`/`AsyncWrite`. |
+| `quic` | Transport settings of the tunnel and the channel binding of its TLS session, the same on both ends. |
 | `server_name` | `ServerName`: a validated host name or wildcard, and which names it covers. |
 | `datagram` | `encode`/`decode` of the UDP framing; limits for UDP client state. |
 | `client_table` | The UDP clients of a tunnel: forgets idle ones and, when full, the one silent for longest. |
 | `tcp_relay` | Forwards one TCP connection over one QUIC stream, used by both sides: opening byte, half-close, resets. `RelayError`. |
+| `tasks` | Waits for child tasks in a `JoinSet` and logs those that panicked. |
 | `config` | Config file structs, `load<T>()`, `ConfigError`, healthchecks fallback (`HEALTHCHECKS_URL`). |
 | `cli` | Command line arguments (shared by both binaries). |
 | `logging` | Logging to stdout and, optionally, a file. |
