@@ -355,6 +355,7 @@ mod tests {
     use super::*;
     use rcgen::{CertificateParams, KeyPair, PKCS_ED25519};
     use rustls::pki_types::PrivatePkcs8KeyDer;
+    use std::time::Duration;
 
     #[test]
     fn binds_to_any_interface_in_the_gateways_address_family() {
