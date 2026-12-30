@@ -396,6 +396,7 @@ mod tests {
                 expose_addr: Ipv4Addr::LOCALHOST,
                 expose_port: 8080,
                 protocol: Protocol::Tcp,
+                server_names: vec![],
             },
         };
         let shutdown = CancellationToken::new();
