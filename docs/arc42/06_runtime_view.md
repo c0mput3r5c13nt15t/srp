@@ -62,6 +62,34 @@ For UDP services:
 
 This supports datagram-based services such as game servers or custom UDP protocols.
 
+## Monitoring flow
+
+With a `[syslog]` section, gateway and proxy each report to a syslog server, independently of each other:
+
+```mermaid
+sequenceDiagram
+    participant C as Client
+    participant G as Gateway
+    participant P as Proxy
+    participant S as Syslog server
+    P->>G: handshake
+    G--)S: TUNNEL_UP
+    P--)S: TUNNEL_UP
+    C->>G: connection
+    G->>P: QUIC stream 4
+    Note over G,P: both count the bytes
+    C->>G: end of connection
+    G--)S: FLOW client=… flow=4
+    P--)S: FLOW app=… flow=4
+```
+
+1. A flow (one TCP connection or one UDP session) is reported when it ends. Its number is the index of its QUIC stream, or the UDP client id. Both sides know it already, so nothing is added to the wire protocol.
+2. Open flows appear in a summary per tunnel at a fixed interval.
+3. An event is dropped and counted if the limit for its kind is used up. Otherwise it goes into a bounded queue. A background task sends it, so a slow or unreachable syslog server does not slow down forwarding.
+4. On shutdown, the task has two seconds to send what is left.
+
+A failed handshake is reported by the gateway, with the reason that the proxy is not told.
+
 ## Shutdown flow
 
 Both gateway and proxy handle shutdown using cancellation tokens. They stop new work, close active connections, and finish cleanly before exiting.

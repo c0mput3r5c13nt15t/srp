@@ -310,6 +310,67 @@ async fn shutdown_stops_gateway_and_proxy_cleanly() {
     tunnel.stop().await;
 }
 
+/// An application that reads requests to their end, but never answers or
+/// closes. Reports each time it has seen `b"request"`.
+async fn spawn_silent_app() -> (SocketAddr, mpsc::Receiver<()>) {
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let addr = listener.local_addr().unwrap();
+    let (seen, requests) = mpsc::channel(1);
+    tokio::spawn(async move {
+        while let Ok((mut stream, _)) = listener.accept().await {
+            let seen = seen.clone();
+            tokio::spawn(async move {
+                let mut request = Vec::new();
+                let _ = stream.read_to_end(&mut request).await;
+                if request == b"request" {
+                    let _ = seen.send(()).await;
+                }
+                std::future::pending::<()>().await;
+            });
+        }
+    });
+    (addr, requests)
+}
+
+/// Send a request and close the sending direction. From then on, nothing is
+/// written to the tunnel, so only watching the tunnel itself shows its end.
+async fn half_closed_client(exposed: SocketAddr, requests: &mut mpsc::Receiver<()>) -> TcpStream {
+    let mut client = connect_with_retry(exposed).await;
+    client.write_all(b"request").await.unwrap();
+    client.shutdown().await.unwrap();
+    timeout(TIMEOUT, requests.recv())
+        .await
+        .expect("the application did not see the end of the request");
+    client
+}
+
+#[tokio::test]
+async fn shutdown_is_not_blocked_by_a_half_closed_connection() {
+    let (app, mut requests) = spawn_silent_app().await;
+    let tunnel = Tunnel::start_for(Protocol::Tcp, app).await;
+    let _client = half_closed_client(tunnel.exposed, &mut requests).await;
+
+    tunnel.stop().await;
+}
+
+#[tokio::test]
+async fn proxy_with_a_half_closed_connection_notices_that_the_gateway_is_gone() {
+    // BUG-22: the proxy did not exit, so its supervisor did not restart it.
+    let (app, mut requests) = spawn_silent_app().await;
+    let gateway = start_gateway();
+    let spec = ProxySpec::new(SampleKey::Tcp, Protocol::Tcp, app);
+    let proxy = spawn_proxy(gateway.addr, &spec, CancellationToken::new());
+    let exposed = SocketAddr::from(([127, 0, 0, 1], spec.expose_port));
+    let _client = half_closed_client(exposed, &mut requests).await;
+
+    gateway.shutdown.cancel();
+    let result = timeout(TIMEOUT, proxy)
+        .await
+        .expect("proxy still runs without a tunnel")
+        .expect("proxy task panicked");
+    assert!(result.is_err());
+}
+
 #[tokio::test]
 async fn tcp_proxy_fails_when_the_gateway_goes_away() {
     proxy_fails_when_the_gateway_goes_away(Protocol::Tcp).await;

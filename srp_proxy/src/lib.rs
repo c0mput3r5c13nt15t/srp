@@ -40,6 +40,9 @@ use quinn::{
 use shared::{
     config::ProxySettings,
     protocol::{self, GatewayResponse, Protocol, ProtocolError, ProxyConfigRequest},
+    service::error_chain,
+    syslog::{EventKind, Syslog},
+    traffic::{TunnelInfo, TunnelMonitor},
 };
 use thiserror::Error;
 use tokio_util::sync::CancellationToken;
@@ -106,10 +109,13 @@ pub struct ProxyOptions {
     pub gateway_key: VerifyingKey,
     pub app: SocketAddr,
     pub request: ProxyConfigRequest,
+    /// Where events about the tunnel and its traffic go.
+    pub syslog: Syslog,
 }
 
 impl ProxyOptions {
-    /// Build the options from the `[proxy]` config section. Reads the key files.
+    /// Build the options from the `[proxy]` config section. Reads the key
+    /// files. Events are discarded unless `syslog` is set afterwards.
     pub fn from_settings(settings: &ProxySettings) -> Result<Self, ProxyError> {
         Ok(Self {
             name: settings.name.clone(),
@@ -118,6 +124,7 @@ impl ProxyOptions {
             gateway_key: load_gateway_key(&settings.gateway_pubkey)?,
             app: settings.app_socket(),
             request: settings.config_request(),
+            syslog: Syslog::default(),
         })
     }
 }
@@ -172,28 +179,43 @@ pub async fn run_proxy(
             info!("shutdown before the tunnel was established");
             return Ok(());
         }
-        res = setup => res?,
+        res = setup => res.inspect_err(|e| {
+            options.syslog.send(EventKind::TunnelFailed, |f| {
+                f.value("peer", options.gateway)
+                    .text("proxy", &options.name)
+                    .text("reason", &error_chain(e));
+            });
+        })?,
     };
 
-    tokio::select! {
-        _ = shutdown.cancelled() => {
-            info!("shutdown before proxy start");
-            connection.close(0u32.into(), b"shutdown");
-        }
+    let request = &options.request;
+    let monitor = TunnelMonitor::start(
+        options.syslog.clone(),
+        TunnelInfo {
+            proxy: &options.name,
+            peer: options.gateway,
+            protocol: request.protocol,
+            exposed: SocketAddr::new(IpAddr::V4(request.expose_addr), request.expose_port),
+            app: Some(options.app),
+        },
+    );
 
+    let result = tokio::select! {
         res = async {
-            match options.request.protocol {
+            match request.protocol {
                 Protocol::Udp => {
-                    forward_udp(connection.clone(), options.app, shutdown.clone()).await
+                    forward_udp(connection.clone(), options.app, &monitor, shutdown.clone()).await
                 }
                 Protocol::Tcp => {
-                    forward_tcp(connection.clone(), options.app, shutdown.clone()).await
+                    forward_tcp(connection.clone(), options.app, &monitor, shutdown.clone()).await
                 }
             }
-        } => {
-            res.map_err(ProxyError::Forwarding)?;
-        }
-    }
+        } => res,
+
+        never = monitor.send_summaries() => match never {},
+    };
+    monitor.finish(&connection);
+    result.map_err(ProxyError::Forwarding)?;
 
     endpoint.wait_idle().await;
     Ok(())

@@ -22,8 +22,11 @@
 use anyhow::Result;
 use log::{debug, error, info};
 use quinn::{Connection, ConnectionError, RecvStream, SendStream};
-use shared::tcp_relay;
-use std::net::SocketAddr;
+use shared::{
+    tcp_relay,
+    traffic::{Flow, FlowResult, TunnelMonitor},
+};
+use std::{net::SocketAddr, sync::Arc};
 use tokio::{net::TcpStream, task::JoinSet};
 use tokio_util::sync::CancellationToken;
 
@@ -36,6 +39,7 @@ use tokio_util::sync::CancellationToken;
 pub async fn forward_tcp(
     connection: Connection,
     app_addr: SocketAddr,
+    monitor: &Arc<TunnelMonitor>,
     shutdown: CancellationToken,
 ) -> Result<()> {
     let mut tasks = JoinSet::new();
@@ -54,8 +58,11 @@ pub async fn forward_tcp(
                     Err(ConnectionError::LocallyClosed) => break Ok(()),
                     Err(e) => break Err(anyhow::Error::new(e).context("tunnel lost")),
                 };
+                let mut flow = monitor.flow(None);
+                flow.set_id(send.id().index());
+                let connection = connection.clone();
                 tasks.spawn(async move {
-                    if let Err(e) = tunnel_stream(send, recv, app_addr).await {
+                    if let Err(e) = tunnel_stream(connection, send, recv, app_addr, flow).await {
                         debug!("[tcp] stream to application {app_addr}: {e}");
                     }
                 });
@@ -80,17 +87,33 @@ pub async fn forward_tcp(
 }
 
 /// Connect one tunnelled stream to the application.
-async fn tunnel_stream(send: SendStream, mut recv: RecvStream, app_addr: SocketAddr) -> Result<()> {
-    let app = async {
-        tcp_relay::expect_announcement(&mut recv).await?;
-        Ok::<_, anyhow::Error>(TcpStream::connect(app_addr).await?)
+async fn tunnel_stream(
+    connection: Connection,
+    send: SendStream,
+    mut recv: RecvStream,
+    app_addr: SocketAddr,
+    mut flow: Flow,
+) -> Result<()> {
+    flow.set_result(FlowResult::Aborted);
+    if let Err(e) = tcp_relay::expect_announcement(&mut recv).await {
+        tcp_relay::abort_stream(send, recv);
+        return Err(e.into());
     }
-    .await;
-    match app {
-        Ok(app) => Ok(tcp_relay::relay(app, send, recv).await?),
+    // An application host that does not answer can block this for minutes.
+    let app = tokio::select! {
+        app = TcpStream::connect(app_addr) => app,
+        reason = connection.closed() => return Err(reason.into()),
+    };
+    let app = match app {
+        Ok(app) => app,
         Err(e) => {
+            flow.set_result(FlowResult::AppUnreachable);
             tcp_relay::abort_stream(send, recv);
-            Err(e)
+            return Err(e.into());
         }
-    }
+    };
+    let (count_in, count_out) = (|n| flow.count_in(n), |n| flow.count_out(n));
+    tcp_relay::relay(&connection, app, send, recv, count_out, count_in).await?;
+    flow.set_result(FlowResult::Closed);
+    Ok(())
 }

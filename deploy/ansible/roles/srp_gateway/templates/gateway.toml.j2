@@ -18,3 +18,10 @@ private_key = "keys/gateway.pem"
 {% for proxy in srp_gateway_proxies if proxy.server_names %}
 "{{ proxy.name }}" = {{ proxy.server_names | to_json }}
 {% endfor %}
+{% if srp_syslog is defined %}
+
+[syslog]
+{% for key, value in srp_syslog.items() %}
+{{ key }} = {{ value | to_json }}
+{% endfor %}
+{% endif %}

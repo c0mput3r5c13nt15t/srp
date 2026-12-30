@@ -12,3 +12,7 @@ expose_port = 8443
 protocol = "tcp"
 server_names = ["www.example.com"]
 private_key = "./examples/keys/sample_privkey_tcp.pem"
+
+[syslog]
+server = "172.25.0.9:5514"
+transport = "tcp"

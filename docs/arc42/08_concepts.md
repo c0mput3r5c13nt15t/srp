@@ -31,6 +31,10 @@ The gateway reads traffic in one case only: on ports shared by server name, it p
 
 - Logging with the `log` facade and `fern`: stdout (level via `-q`/`-v`/`-d`, default `WARN`) and optionally a file (`[logging]`).
 - Healthchecks.io-compatible monitoring: a heartbeat at a fixed interval, and a final `log` or `fail` ping on exit. The ping URL is a secret and is never logged.
+- Traffic monitoring: with `[syslog]`, both components send events to a syslog server (chapter 9, decision 14). This is separate from the log, which is meant for people who look for errors: events have a stable format, their own limit and their own destination.
+  - **Useful:** one event per flow with addresses, sizes, duration and result, failed logins with address and reason, and a summary per tunnel.
+  - **Bounded:** at most `max_messages_per_minute` per kind of event. Flows and failed handshakes, which strangers can cause, have separate budgets, so a flood of one cannot hide the other. Left-out events are counted and reported.
+  - **Safe:** text from outside is quoted and cleaned, so it cannot forge fields or lines. Each side reports only what it knows anyway: the gateway does not learn the application's address, and the proxy does not learn the clients'.
 
 ## 8.6 Configuration
 
@@ -40,9 +44,9 @@ Explicit TOML files, one per component (chapter 9, decision 4). Relative paths i
 
 | Level | Where | What |
 |---|---|---|
-| Unit tests | next to the code | protocol codec (over in-memory pipes), authentication incl. attack scenarios, permissions, server names, `ClientHello` parsing (with messages of a real TLS client), config files, UDP client table, CLI |
-| In-process end-to-end | `e2e_tests/` | gateway, proxy and echo application on 127.0.0.1: TCP, UDP, SNI routing with real TLS connections, rejections, timeouts, shutdown, limits |
-| Real binaries across networks | `testing/netns-e2e.sh` | three network namespaces with the Docker configs, in CI |
+| Unit tests | next to the code | protocol codec (over in-memory pipes), authentication incl. attack scenarios, permissions, server names, `ClientHello` parsing (with messages of a real TLS client), config files, UDP client table, syslog format, limits and reconnect, CLI |
+| In-process end-to-end | `e2e_tests/` | gateway, proxy and echo application on 127.0.0.1: TCP, UDP, SNI routing with real TLS connections, rejections, timeouts, shutdown, limits, syslog events |
+| Real binaries across networks | `testing/netns-e2e.sh` | three network namespaces with the Docker configs and a syslog server, in CI |
 | Automatic deployment | `testing/ansible/run.sh` | installs gateway and proxies with the Ansible playbook and real systemd, checks the tunnels on port 80 and on a shared port 443, and that a second run changes nothing, in CI |
 | Docker | `testing/compose.yml` | the same topology with the Docker images |
 

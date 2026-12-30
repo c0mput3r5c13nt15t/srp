@@ -3,7 +3,7 @@ members = ["srp_gateway", "srp_proxy", "shared", "e2e_tests"]
 resolver = "3"
 
 [workspace.package]
-version = "1.0.0"
+version = "1.1.0"
 edition = "2024"
 rust-version = "1.88"
 license = "AGPL-3.0-or-later"
@@ -31,5 +31,5 @@ thiserror = "2.0.21"
 time = { version = "0.3.47", features = ["formatting"] }
 tokio = { version = "1.52.1", features = ["full"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
-tokio-util = "0.7.18"
+tokio-util = { version = "0.7.18", features = ["io-util"] }
 toml = "1.1.8"
