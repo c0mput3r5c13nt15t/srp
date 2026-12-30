@@ -404,3 +404,46 @@ async fn allowed_server_names_for_an_unknown_proxy_are_an_error() {
     let result = bind_gateway().with_allowed_server_names(allowed);
     assert!(result.is_err());
 }
+
+#[tokio::test]
+async fn syslog_events_name_the_service_and_count_the_client_hello() {
+    let (at_gateway, at_proxy) = (SyslogServer::start().await, SyslogServer::start().await);
+    let (gateway_syslog, _g) = at_gateway.connect("");
+    let (proxy_syslog, _p) = at_proxy.connect("");
+    let gateway = run_gateway(bind_gateway().with_syslog(gateway_syslog));
+    let app = spawn_tls_app(APP).await;
+    let port = free_port(Protocol::Tcp);
+    let exposed = SocketAddr::from(([127, 0, 0, 1], port));
+    let mut proxy = spec(SampleKey::Tcp, app.addr, port, &[APP]);
+    proxy.syslog = proxy_syslog;
+    spawn_proxy(gateway.addr, &proxy, gateway.shutdown.clone());
+    wait_for(exposed, APP, &app).await;
+
+    let mut client = tls_connect(exposed, APP, client_config(&[&app]))
+        .await
+        .unwrap();
+    let client_addr = client.get_ref().0.local_addr().unwrap();
+    client.shutdown().await.unwrap();
+    let mut greeting = Vec::new();
+    timeout(TIMEOUT, client.read_to_end(&mut greeting))
+        .await
+        .expect("connection did not end in time")
+        .unwrap();
+
+    let by_gateway = at_gateway
+        .next("FLOW", &format!("client={client_addr} "))
+        .await;
+    assert!(by_gateway.contains("proxy=\"tcp_proxy\""), "{by_gateway}");
+    // The gateway has read the ClientHello before the flow began. The proxy
+    // sees it like any other data, so both must count the same.
+    let (_, numbers) = by_gateway.split_once(" flow=").unwrap();
+    let flow = numbers.split(' ').next().unwrap();
+    let (_, bytes) = numbers.split_once(" bytes_in=").unwrap();
+    let by_proxy = at_proxy.next("FLOW", &format!(" flow={flow} ")).await;
+    assert!(
+        by_proxy.ends_with(&format!(" bytes_in={bytes}")),
+        "gateway: {by_gateway}\nproxy: {by_proxy}"
+    );
+
+    gateway.shutdown.cancel();
+}

@@ -33,6 +33,10 @@ use shared::protocol::{
     self, CHANNEL_BINDING_LABEL, CHANNEL_BINDING_SIZE, ChannelBinding, GatewayResponse, Protocol,
     ProtocolError, ProxyConfigRequest,
 };
+use shared::{
+    syslog::{EventKind, Syslog},
+    traffic::{TunnelInfo, TunnelMonitor},
+};
 use thiserror::Error;
 use tokio::{
     io::{AsyncRead, AsyncWrite},
@@ -109,11 +113,45 @@ enum HandshakeError {
     #[error("authentication failed")]
     Auth(#[from] AuthError),
 
-    #[error("config request failed")]
-    Config(#[source] ProtocolError),
+    #[error("config request of proxy {proxy:?} failed")]
+    Config {
+        proxy: String,
+        source: ProtocolError,
+    },
 
     #[error("cannot derive the TLS channel binding")]
     ChannelBinding,
+
+    #[error("timed out after {0:?}")]
+    Timeout(Duration),
+}
+
+impl HandshakeError {
+    /// Report the failure to syslog. `reason` is one of a few fixed words, so
+    /// that tools such as fail2ban can filter by it.
+    fn report(&self, peer: SocketAddr, syslog: &Syslog) {
+        let (reason, proxy, detail) = match self {
+            Self::Auth(AuthError::Rejected(name)) => ("bad_credentials", Some(name), None),
+            Self::Config {
+                proxy,
+                source: ProtocolError::Rejected(detail),
+            } => ("exposure_rejected", Some(proxy), Some(detail)),
+            Self::Config { proxy, .. } => ("protocol_error", Some(proxy), None),
+            Self::Timeout(_) => ("timeout", None, None),
+            Self::Auth(_) | Self::Connection(_) | Self::ChannelBinding => {
+                ("protocol_error", None, None)
+            }
+        };
+        syslog.send(EventKind::HandshakeFailed, |f| {
+            f.value("peer", peer).value("reason", reason);
+            if let Some(proxy) = proxy {
+                f.text("proxy", proxy);
+            }
+            if let Some(detail) = detail {
+                f.text("detail", detail);
+            }
+        });
+    }
 }
 
 /// A bound gateway that is ready to accept proxies.
@@ -127,6 +165,7 @@ pub struct Gateway {
     handshake_timeout: Duration,
     /// One permit per connection that has not completed its handshake.
     pending_handshakes: Arc<Semaphore>,
+    syslog: Syslog,
 }
 
 /// How long a connected proxy may take to authenticate and send its config
@@ -153,6 +192,7 @@ impl Gateway {
             permissions: Permissions::default(),
             handshake_timeout: DEFAULT_HANDSHAKE_TIMEOUT,
             pending_handshakes: Arc::new(Semaphore::new(DEFAULT_MAX_PENDING_HANDSHAKES)),
+            syslog: Syslog::default(),
         })
     }
 
@@ -201,6 +241,12 @@ impl Gateway {
         self
     }
 
+    /// Send events about tunnels and their traffic to `syslog`.
+    pub fn with_syslog(mut self, syslog: Syslog) -> Self {
+        self.syslog = syslog;
+        self
+    }
+
     /// The address the QUIC endpoint is bound to.
     pub fn local_addr(&self) -> Result<SocketAddr, GatewayError> {
         self.endpoint.local_addr().map_err(GatewayError::LocalAddr)
@@ -236,6 +282,7 @@ impl Gateway {
                     let exposure = Arc::clone(&exposure);
                     let shutdown = shutdown.clone();
                     let handshake_timeout = self.handshake_timeout;
+                    let syslog = self.syslog.clone();
                     tasks.spawn(async move {
                         let connection = tokio::select! {
                             _ = shutdown.cancelled() => return,
@@ -243,7 +290,7 @@ impl Gateway {
                         };
                         match connection {
                             Ok(connection) => {
-                                serve_proxy(connection, &keys, &exposure, handshake_timeout, pending, shutdown).await
+                                serve_proxy(connection, &keys, &exposure, handshake_timeout, pending, syslog, shutdown).await
                             }
                             Err(e) => warn!("incoming connection failed: {e}"),
                         }
@@ -278,6 +325,7 @@ async fn serve_proxy(
     exposure: &ExposureRules,
     handshake_timeout: Duration,
     pending: OwnedSemaphorePermit,
+    syslog: Syslog,
     shutdown: CancellationToken,
 ) {
     info!("connection from {}", connection.remote_address());
@@ -289,35 +337,48 @@ async fn serve_proxy(
             connection.close(CLOSE_SHUTDOWN, b"gateway shutting down");
             return;
         }
-        result = tokio::time::timeout(handshake_timeout, handshake(&connection, keys, exposure)) => result,
+        result = tokio::time::timeout(handshake_timeout, handshake(&connection, keys, exposure)) => {
+            result.unwrap_or(Err(HandshakeError::Timeout(handshake_timeout)))
+        }
     };
-    let exposed = match handshake {
-        Ok(Ok(exposed)) => exposed,
-        Ok(Err(e)) => {
+    let (proxy, request, exposed) = match handshake {
+        Ok(established) => established,
+        Err(e) => {
+            let peer = connection.remote_address();
             warn!(
-                "handshake with {} failed: {}",
-                connection.remote_address(),
+                "handshake with {peer} failed: {}",
                 shared::service::error_chain(&e)
             );
+            e.report(peer, &syslog);
             connection.close(CLOSE_HANDSHAKE_FAILED, b"handshake failed");
-            return;
-        }
-        Err(_) => {
-            warn!(
-                "handshake with {} timed out after {handshake_timeout:?}",
-                connection.remote_address()
-            );
-            connection.close(CLOSE_HANDSHAKE_FAILED, b"handshake timed out");
             return;
         }
     };
 
     drop(pending);
 
-    let result = match exposed {
-        Exposed::Tcp(clients) => forward_tcp(connection, clients, shutdown).await,
-        Exposed::Udp(socket) => forward_udp(connection, socket, shutdown).await,
+    let monitor = TunnelMonitor::start(
+        syslog,
+        TunnelInfo {
+            proxy: &proxy,
+            peer: connection.remote_address(),
+            protocol: request.protocol,
+            exposed: exposed_addr(&request),
+            app: None,
+        },
+    );
+    let forward = async {
+        let connection = connection.clone();
+        match exposed {
+            Exposed::Tcp(clients) => forward_tcp(connection, clients, &monitor, shutdown).await,
+            Exposed::Udp(socket) => forward_udp(connection, socket, &monitor, shutdown).await,
+        }
     };
+    let result = tokio::select! {
+        result = forward => result,
+        never = monitor.send_summaries() => match never {},
+    };
+    monitor.finish(&connection);
     if let Err(e) = result {
         error!("forwarding error: {e:#}");
     }
@@ -340,12 +401,13 @@ enum Exposed {
 }
 
 /// Run the control handshake (authentication, then config request) with a
-/// freshly connected proxy. On success, the requested port is already bound.
+/// freshly connected proxy. On success, returns the proxy's name and its
+/// request; the requested port is already bound.
 async fn handshake(
     connection: &Connection,
     keys: &KeyStore,
     exposure: &ExposureRules,
-) -> Result<Exposed, HandshakeError> {
+) -> Result<(String, ProxyConfigRequest, Exposed), HandshakeError> {
     let binding = channel_binding(connection)?;
     let (mut send, mut recv) = connection.accept_bi().await?;
     let auth = authenticate_proxy(&mut recv, &mut send, keys, &binding).await;
@@ -363,7 +425,18 @@ async fn handshake(
     if result.is_err() {
         deliver(send).await;
     }
-    result.map_err(HandshakeError::Config)
+    match result {
+        Ok((request, exposed)) => Ok((name, request, exposed)),
+        Err(source) => Err(HandshakeError::Config {
+            proxy: name,
+            source,
+        }),
+    }
+}
+
+/// The address the proxy asks the gateway to open.
+fn exposed_addr(request: &ProxyConfigRequest) -> SocketAddr {
+    SocketAddr::new(IpAddr::V4(request.expose_addr), request.expose_port)
 }
 
 /// The TLS session's channel binding value, see [`protocol::auth_message`].
@@ -397,7 +470,7 @@ async fn expose_requested_port<R, W>(
     send: &mut W,
     proxy: &str,
     exposure: &ExposureRules,
-) -> Result<Exposed, ProtocolError>
+) -> Result<(ProxyConfigRequest, Exposed), ProtocolError>
 where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
@@ -405,10 +478,10 @@ where
     let request: ProxyConfigRequest = protocol::recv_message(recv).await?;
     info!("received config request from proxy: {request:?}");
 
-    let addr = SocketAddr::new(IpAddr::V4(request.expose_addr), request.expose_port);
-    let protocol = format!("{:?}", request.protocol).to_lowercase();
+    let addr = exposed_addr(&request);
+    let protocol = request.protocol;
     let bound = match exposure.permissions.check(proxy, &request) {
-        Ok(()) => open_port(addr, request, &exposure.shared_ports).await,
+        Ok(()) => open_port(addr, request.clone(), &exposure.shared_ports).await,
         Err(denied) => Err(denied.to_string()),
     };
 
@@ -416,7 +489,7 @@ where
         Ok(exposed) => {
             protocol::send_message(send, &GatewayResponse::success()).await?;
             info!("listening on {addr}/{protocol}");
-            Ok(exposed)
+            Ok((request, exposed))
         }
         Err(e) => {
             let response = GatewayResponse::error(format!("cannot expose {addr}/{protocol}: {e}"));

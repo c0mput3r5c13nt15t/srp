@@ -13,3 +13,10 @@ protocol = "{{ item.protocol }}"
 server_names = {{ item.server_names | to_json }}
 {% endif %}
 private_key = "keys/{{ item.name }}.pem"
+{% if srp_syslog is defined %}
+
+[syslog]
+{% for key, value in srp_syslog.items() %}
+{{ key }} = {{ value | to_json }}
+{% endfor %}
+{% endif %}

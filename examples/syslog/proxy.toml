@@ -1,0 +1,20 @@
+[proxy]
+name = "tcp_proxy"
+gateway_addr = "127.0.0.1"
+gateway_port = 7000
+gateway_pubkey = "./examples/keys/sample_pubkey_gateway.pem"
+app_addr = "127.0.0.1"
+app_port = 5201
+expose_addr = "127.0.0.1"
+expose_port = 8080
+protocol = "tcp"
+private_key = "./examples/keys/sample_privkey_tcp.pem"
+
+# Only `server` is required; the other values are the defaults.
+[syslog]
+server = "127.0.0.1:5514"
+transport = "udp"
+facility = "daemon"
+flows = true
+summary_interval = 300
+max_messages_per_minute = 300

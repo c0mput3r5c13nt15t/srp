@@ -27,6 +27,8 @@ pub mod logging;
 pub mod protocol;
 pub mod server_name;
 pub mod service;
+pub mod syslog;
 pub mod tcp_relay;
+pub mod traffic;
 
 pub use cli::Args;

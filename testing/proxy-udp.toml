@@ -9,3 +9,7 @@ expose_addr = "0.0.0.0"
 expose_port = 8081
 protocol = "udp"
 private_key = "./examples/keys/sample_privkey_udp.pem"
+
+[syslog]
+server = "172.25.0.9:5514"
+transport = "tcp"

@@ -1,6 +1,6 @@
 # Risks and Technical Debts
 
-This chapter lists what is still open in version 1.0 and, in section 11.2, the problems that were found and fixed on the way there. Most of them come from a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0.
+This chapter lists what is still open in version 1.1 and, in section 11.2, the problems that were found and fixed on the way there. Most of them come from a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0.
 
 Priority: **P0** = fix immediately, **P1** = fix before the next release, **P2** = should fix, **P3** = nice to have.
 
@@ -14,6 +14,7 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | SEC-5 | P2 | **Unrestricted ports by default.** A proxy without an entry in `allowed_ports` may expose any port of the gateway. Likewise, a proxy without an entry in `allowed_server_names` may use any server name on a shared port, for example a more specific name than another proxy's wildcard. | Make the entries mandatory in the next major version. |
 | SEC-6 | P2 | **UDP sessions can be displaced.** The number of UDP clients per tunnel is limited, and a new client replaces the one that has been silent the longest. With a flood of forged source addresses, an attacker can therefore displace real clients that pause between datagrams. Such a client is served again at once, but the application sees it as a new one. | Limit the rate of new clients per tunnel. |
 | SEC-10 | P2 | **New clients of a shared port can be delayed.** At most 1,024 clients per shared port may be waiting to be identified, for at most 10 s each. An attacker who keeps all places busy delays new clients on this port. Established connections and other ports are not affected. | Limit unidentified clients per source address. |
+| SEC-11 | P3 | **Syslog is not encrypted.** Events contain client addresses and proxy names, and anyone on the path to the syslog server can read or forge them. The user guide recommends a server on the same host or in a trusted network. | Syslog over TLS (RFC 5425). |
 | BUG-7 | P2 | **Large UDP datagrams are dropped.** A UDP datagram must fit into one QUIC packet (about 1,200 bytes). Larger ones are dropped; this is logged once per tunnel. | Send large datagrams over streams, or split them. |
 | BUG-8 | P2 | **No built-in reconnect.** The proxy exits with an error when the tunnel is lost and relies on systemd or Docker to restart it (chapter 9, decision 8). They cannot tell a wrong configuration from an outage, so a misconfigured proxy is restarted every 5 s, too. | Reconnect loop with increasing delays; separate exit code for configuration errors. |
 | BUG-12 | P3 | **Relative paths depend on the working directory**, not on the location of the config file. Documented in the user guide; a change would break existing setups. | Resolve paths relative to the config file in the next major version. |
@@ -62,6 +63,7 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | BUG-19 | P1 | When file descriptors ran out, the gateway retried `accept` without a pause: one CPU core at 100 % and about 40 MB of log in 3 s. | Pause of 1 s after a failed `accept`. Checked by `testing/netns-e2e.sh`. |
 | BUG-20 | P1 | A connection reset reached the other side as a normal end, so a truncated transfer looked complete. | Resets are passed on. Tests `tcp_reset_by_*`. |
 | BUG-21 | P3 | A lasting error on a UDP socket would have been retried without a pause. Found by reading the code, not observed. | Pause of 100 ms. |
+| BUG-22 | P1 | The proxy did not exit after losing the gateway if a client had finished sending and the application stayed silent, so its supervisor did not restart it. | Every connection also watches the tunnel (`shared::tcp_relay`). Test `proxy_with_a_half_closed_connection_notices_that_the_gateway_is_gone`. |
 | BUG-23 | P2 | A proxy that was stopped while it was still connecting exited without telling the gateway. If the gateway had already opened the port, it kept it for up to 30 s and rejected the restarted proxy with "Address already in use". | The proxy closes the connection and waits until this is sent. Test `the_gateway_learns_about_a_shutdown_during_the_handshake`. |
 
 ### Performance and technical debt

@@ -12,11 +12,11 @@
 #   client, gateway ── 172.25.0.0/24 ── proxies ── 172.26.0.0/24 ── applications
 #   (this namespace)    "internet"      (ns 2)     "home"           (ns 3)
 #   172.25.0.2                          .25.0.3    .26.0.3           .26.0.4 (HTTP :80, HTTPS :8443, :8444)
-#                                                                    .26.0.5 (UDP echo :5353)
+#   172.25.0.9 (syslog :5514)                                        .26.0.5 (UDP echo :5353)
 #
-# Checks TCP (HTTP via the tunnel), UDP (echo via the tunnel) and SNI routing
-# (two HTTPS applications on one port), and that gateway and UDP proxy survive
-# running out of file descriptors.
+# Checks TCP (HTTP via the tunnel), UDP (echo via the tunnel), SNI routing
+# (two HTTPS applications on one port) and the syslog events, and that gateway
+# and UDP proxy survive running out of file descriptors.
 #
 # Usage: testing/netns-e2e.sh [BIN_DIR]    (default: target/debug)
 # Needs: unshare, nsenter, prlimit (util-linux), ip (iproute2), python3, curl, openssl.
@@ -84,6 +84,7 @@ done
 ip link add inet0 type veth peer name inet1
 ip link set inet1 netns "$PROXY_NS"
 ip addr add 172.25.0.2/24 dev inet0
+ip addr add 172.25.0.9/24 dev inet0
 ip link set inet0 up
 in_ns "$PROXY_NS" sh -c 'ip link set lo up && ip addr add 172.25.0.3/24 dev inet1 && ip link set inet1 up'
 
@@ -116,6 +117,9 @@ for service in app:8443 www:8444; do
         > "$WORK/app-$name.log" 2>&1 &
     PIDS+=($!)
 done
+step "starting syslog server on 172.25.0.9:5514"
+python3 "$REPO/testing/syslog_server.py" 172.25.0.9 5514 > "$WORK/syslog.log" 2>&1 &
+PIDS+=($!)
 
 # ---------------------------------------------------- gateway and proxies
 # The configs use paths relative to the repository root, like the Docker
@@ -187,6 +191,25 @@ if curl --silent --insecure --max-time 5 --noproxy '*' --resolve "other.example.
     exit 1
 fi
 echo "    ok"
+
+step "syslog: gateway (UDP) and proxy (TCP) report the HTTP request (#21)"
+python3 - "$WORK/syslog.log" <<'EOF'
+import re, sys, time
+
+deadline = time.time() + 10
+while True:
+    log = open(sys.argv[1]).read()
+    at_gateway = re.search(r"srp_gateway \d+ FLOW - client=172\.25\.0\.2:\d+ .* (flow=\d+) .*"
+                           r"(bytes_in=[1-9]\d* bytes_out=[1-9]\d*) result=closed", log)
+    # The proxy reports the same flow number and the same byte counts.
+    if at_gateway and re.search(rf"srp_proxy \d+ FLOW - .* app=172\.26\.0\.4:80 {at_gateway[1]} "
+                                rf".*{at_gateway[2]} result=closed", log):
+        break
+    if time.time() > deadline:
+        raise SystemExit("syslog: no matching FLOW events of gateway and proxy")
+    time.sleep(0.2)
+print("    ok")
+EOF
 
 step "file descriptors: the gateway neither spins nor stays broken (BUG-19)"
 prlimit --pid "$GATEWAY" --nofile=40:40

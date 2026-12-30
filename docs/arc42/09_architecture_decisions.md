@@ -95,3 +95,18 @@ The system is not limited to HTTP-style traffic. It supports both stream-based a
 **Decision:** we do not build this fallback, and document how operators deal with ECH instead ([user guide](../user/sni-routing.md#encrypted-client-hello-ech)). ECH is under their control: clients use it only for domains whose owner has published an ECH key, normally in DNS. Operators can leave it off, or give each proxy its own public name and route by that.
 
 **Consequences:** no additional protocol between gateway and proxies. The fallback would also have had disadvantages: the proxy cannot decrypt the name either, so it would have to try the connection with its application. Each new client would be shown to every proxy, against the trust boundary (decision 1), and would wait for the answers. An operator who enables ECH with one public name for services behind different proxies cannot use SNI routing for them.
+
+## Decision 14: report traffic as syslog events, leave detection to other tools
+
+**Context:** operators want to see who uses an exposed service and to connect an intrusion detection or prevention system (#21). Such a system could be built into the gateway, attached to a metrics interface (Prometheus), or be fed with logs.
+
+**Decision:** gateway and proxy send events in the syslog format (RFC 5424, UDP or TCP) with `key=value` pairs. SRP reports, but it does not analyse or block. One event describes a finished flow, instead of one for its start and one for its end; a summary per tunnel covers flows that are still open. Each kind of event has its own limit per minute. TLS for syslog is not built in.
+
+**Consequences:**
+
+- Existing tools (rsyslog, fail2ban, SIEM systems) can be used without an adapter, and the gateway stays lightweight and transparent (decision 3).
+- Flows are numbered per tunnel with ids that QUIC and the UDP framing already have, so the wire protocol did not change.
+- Very long connections appear in detail only when they end.
+- Events are unencrypted. For a remote syslog server, a local rsyslog has to forward them over TLS (SEC-11 in chapter 11).
+- Events can be lost if the syslog server is down for long. They are for monitoring, not an audit trail.
+- Counting the bytes had no measurable effect on throughput or round trip (`testing/benchmark.py`, 29 December 2026, 4 cores: medians of two runs 2.64 and 2.59 Gbit/s before, 2.53 and 2.62 after; round trip 130 and 127 µs before, 123 and 130 µs after). This was measured without a `[syslog]` section.

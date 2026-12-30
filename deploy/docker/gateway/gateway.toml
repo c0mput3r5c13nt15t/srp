@@ -12,3 +12,7 @@ private_key = "keys/gateway.pem"
 # The ports each proxy may expose. Without an entry: any port.
 [gateway.allowed_ports]
 "web" = [80]
+
+# Optional: report tunnels and traffic to a syslog server.
+# [syslog]
+# server = "192.0.2.5:514"

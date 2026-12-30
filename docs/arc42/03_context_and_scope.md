@@ -29,6 +29,10 @@ The proxy runs in the private network next to the service. It connects to the ga
 
 The actual service being exposed, such as a web service, API, or UDP-based service.
 
+### Monitoring systems
+
+Optional and run by the operator: a healthchecks.io-compatible service that learns whether SRP is running, and a syslog server that receives events about the forwarded traffic. From there, an intrusion detection system or a tool such as fail2ban can use them.
+
 ## Business and technical motivation
 
 The project is designed for users who want to:
@@ -48,6 +52,7 @@ The project is designed for users who want to:
 - several TLS services on one port, told apart by their configured server names (SNI)
 - configuration-driven deployment
 - transparent forwarding of traffic
+- reporting forwarded traffic (addresses, sizes, times) to a syslog server
 
 ## Out of scope
 
@@ -56,6 +61,7 @@ The project is designed for users who want to:
 - multi-tenant cloud relay platform features
 - advanced service discovery
 - protocol translation
+- inspecting traffic, or detecting and blocking attacks
 - managed SaaS gateway functionality
 
 ## Scope boundaries

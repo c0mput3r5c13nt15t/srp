@@ -1,5 +1,9 @@
 # Copy to inventory.yml and adapt. See docs/user/ansible.md.
 srp:
+  # Optional: report tunnels and traffic to a syslog server.
+  # vars:
+  #   srp_syslog:
+  #     server: 192.0.2.5:514
   children:
     srp_gateway:
       hosts:

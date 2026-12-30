@@ -133,6 +133,8 @@ Certificate authorities validate domains through the gateway, so the validation 
 
 Create a check per component on [healthchecks.io](https://healthchecks.io) (or a self-hosted instance) and set its URL in `/etc/srp/gateway.env` and `/etc/srp/proxy-web.env` (see [systemd](systemd.md#healthchecks)). You then get an alert when a component stops sending heartbeats or reports a failure.
 
+To see who connects and how much traffic they cause, let gateway and proxy report to a [syslog server](monitoring.md).
+
 ## More services
 
 For each additional service, create a key pair, add the public key to `[gateway.pubkeys]` and the port to `[gateway.allowed_ports]` (and restart the gateway), publish/open the new port on the gateway, and start another proxy instance (`srp_proxy@<name>` with `/etc/srp/proxy-<name>.toml`). Several HTTPS services can share port 443, see [Several HTTPS services on one port](sni-routing.md). A UDP service is configured the same way with `protocol = "udp"`.

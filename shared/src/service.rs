@@ -17,7 +17,7 @@
  */
 
 //! Lifecycle shared by both binaries: signal handling, healthchecks
-//! heartbeat and the final healthchecks ping.
+//! heartbeat, the final healthchecks ping and the syslog connection.
 
 use std::{error::Error, future::Future};
 
@@ -25,8 +25,9 @@ use log::info;
 use tokio_util::sync::CancellationToken;
 
 use crate::{
-    config::{self, Healthcheck},
+    config::{self, Healthcheck, SyslogSettings},
     healthchecks::{self, Ping},
+    syslog::Syslog,
 };
 
 /// Run `service` until it returns or the process receives SIGINT (Ctrl+C) or
@@ -36,13 +37,17 @@ use crate::{
 /// configured or the `HEALTHCHECKS_URL` environment variable is set. When it
 /// ends, a final `log` ping (`"{name} stopped"`) or `fail` ping
 /// (`"{name} failed: {error chain}"`) is sent.
+///
+/// `service` also receives the connection to the syslog server (as program
+/// `srp_{name}`). Without `syslog` settings, it discards all events.
 pub async fn run<F, Fut, E>(
     name: &str,
     healthchecks: Option<Healthcheck>,
+    syslog: Option<SyslogSettings>,
     service: F,
 ) -> Result<(), E>
 where
-    F: FnOnce(CancellationToken) -> Fut,
+    F: FnOnce(CancellationToken, Syslog) -> Fut,
     Fut: Future<Output = Result<(), E>>,
     E: Error + 'static,
 {
@@ -60,7 +65,18 @@ where
     let heartbeat =
         healthchecks::spawn_heartbeat(hc_client.clone(), healthchecks.clone(), shutdown.clone());
 
-    let result = service(shutdown.clone()).await;
+    let (syslog, syslog_task) = match syslog {
+        Some(settings) => {
+            let (syslog, task) = Syslog::start(&settings, &format!("srp_{name}"));
+            (syslog, Some(task))
+        }
+        None => (Syslog::default(), None),
+    };
+
+    let result = service(shutdown.clone(), syslog).await;
+    if let Some(task) = syslog_task {
+        task.finish().await;
+    }
 
     // Stop the heartbeat before sending the final ping.
     shutdown.cancel();
@@ -128,10 +144,10 @@ mod tests {
 
     #[tokio::test]
     async fn run_passes_the_result_through() {
-        let ok: Result<(), Outer> = run("svc", None, |_| async { Ok(()) }).await;
+        let ok: Result<(), Outer> = run("svc", None, None, |_, _| async { Ok(()) }).await;
         assert!(ok.is_ok());
 
-        let err = run("svc", None, |_| async {
+        let err = run("svc", None, None, |_, _| async {
             Err(Outer(std::io::Error::other("boom")))
         })
         .await;
@@ -141,7 +157,7 @@ mod tests {
     #[tokio::test]
     async fn run_cancels_the_token_after_the_service_ends() {
         let mut token = None;
-        let _: Result<(), Outer> = run("svc", None, |shutdown| {
+        let _: Result<(), Outer> = run("svc", None, None, |shutdown, _| {
             token = Some(shutdown);
             async { Ok(()) }
         })
