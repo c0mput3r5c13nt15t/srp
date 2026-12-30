@@ -24,7 +24,6 @@ use std::{
     net::{IpAddr, Ipv4Addr, Ipv6Addr, SocketAddr},
     path::{Path, PathBuf},
     sync::Arc,
-    time::Duration,
 };
 
 use ed25519_dalek::{
@@ -33,13 +32,11 @@ use ed25519_dalek::{
 };
 use log::{debug, info};
 use quinn::crypto::rustls::QuicClientConfig;
-use quinn::{
-    ClientConfig, Connection, ConnectionError, Endpoint, TransportConfig, TransportErrorCode,
-    VarInt,
-};
+use quinn::{ClientConfig, Connection, ConnectionError, Endpoint, TransportErrorCode, VarInt};
 use shared::{
     config::ProxySettings,
     protocol::{self, GatewayResponse, Protocol, ProtocolError, ProxyConfigRequest},
+    quic,
     service::error_chain,
     syslog::{EventKind, Syslog},
     traffic::{TunnelInfo, TunnelMonitor},
@@ -208,7 +205,7 @@ pub async fn run_proxy(
             proxy: &options.name,
             peer: options.gateway,
             protocol: request.protocol,
-            exposed: SocketAddr::new(IpAddr::V4(request.expose_addr), request.expose_port),
+            exposed: request.expose_socket(),
             app: Some(options.app),
         },
     );
@@ -238,8 +235,6 @@ pub async fn run_proxy(
 /// per TCP tunnel. quinn's default of 100 was too low for a reverse proxy
 /// (PERF-1).
 const MAX_CONCURRENT_STREAMS: u32 = 4096;
-const KEEP_ALIVE_INTERVAL: Duration = Duration::from_secs(10);
-const DATAGRAM_BUFFER_BYTES: usize = 1_048_576;
 
 /// TLS alert `certificate_unknown` (RFC 8446 §6).
 const CERTIFICATE_UNKNOWN: u8 = 46;
@@ -258,12 +253,8 @@ pub async fn connect(
     // proxies run in one process, as in tests). That is fine: keep it.
     let _ = crypto_provider().install_default();
 
-    let mut transport = TransportConfig::default();
+    let mut transport = quic::transport_config();
     transport.max_concurrent_bidi_streams(VarInt::from_u32(MAX_CONCURRENT_STREAMS));
-    transport.max_concurrent_uni_streams(VarInt::from_u32(0));
-    transport.keep_alive_interval(Some(KEEP_ALIVE_INTERVAL));
-    transport.datagram_receive_buffer_size(Some(DATAGRAM_BUFFER_BYTES));
-    transport.datagram_send_buffer_size(DATAGRAM_BUFFER_BYTES);
 
     // "Dangerous" because it replaces the usual check against certificate
     // authorities. The verifier is stricter: it accepts a single key.
@@ -314,24 +305,19 @@ async fn authenticate_to_gateway(
     signing_key: &SigningKey,
     name: &str,
 ) -> Result<(), ProxyError> {
-    info!("Trying to authenticate to gateway");
+    info!("authenticating to gateway");
     let (mut send, mut recv) = connection.open_bi().await?;
 
     let result = async {
         protocol::send_hello(&mut send, name).await?;
         let nonce = protocol::recv_challenge(&mut recv).await?;
-        let mut binding = [0u8; protocol::CHANNEL_BINDING_SIZE];
-        connection
-            .export_keying_material(&mut binding, protocol::CHANNEL_BINDING_LABEL, b"")
-            .map_err(|_| {
-                ProtocolError::Io(std::io::Error::other("cannot derive TLS channel binding"))
-            })?;
+        let binding = quic::channel_binding(connection)?;
         let signature: Signature = signing_key.sign(&protocol::auth_message(&nonce, &binding));
         protocol::send_signature(&mut send, &signature.to_bytes()).await?;
-        info!("Signature Sent");
+        debug!("signature sent");
 
         let response: GatewayResponse = protocol::recv_message(&mut recv).await?;
-        info!("Got valid response");
+        debug!("received response {response:?} from gateway");
         response.into_result()
     };
     result.await.map_err(ProxyError::Auth)
@@ -350,7 +336,7 @@ async fn configure_gateway(
         protocol::send_message(&mut send, request).await?;
 
         let response: GatewayResponse = protocol::recv_message(&mut recv).await?;
-        debug!("received response {:?} from gateway", response);
+        debug!("received response {response:?} from gateway");
         response.into_result()
     };
     result.await.map_err(ProxyError::Config)
@@ -369,6 +355,7 @@ mod tests {
     use super::*;
     use rcgen::{CertificateParams, KeyPair, PKCS_ED25519};
     use rustls::pki_types::PrivatePkcs8KeyDer;
+    use std::time::Duration;
 
     #[test]
     fn binds_to_any_interface_in_the_gateways_address_family() {

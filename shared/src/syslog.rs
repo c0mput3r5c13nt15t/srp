@@ -143,7 +143,7 @@ impl Fields {
     }
 
     /// Add all pairs of `other`.
-    pub fn append(&mut self, other: &Fields) -> &mut Self {
+    pub fn append(&mut self, other: &Self) -> &mut Self {
         self.separate();
         self.0.push_str(&other.0);
         self

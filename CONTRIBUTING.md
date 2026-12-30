@@ -71,7 +71,8 @@ cd testing && docker compose up --build     # the same topology with Docker
 - Every `.rs` file starts with the AGPL-3.0 license header (copy it from an existing file).
 - Library code returns typed errors (`thiserror`); `anyhow` only in `main.rs`. No `unwrap()`/`expect()` on runtime input.
 - Long-running loops take a `CancellationToken` and check it in `tokio::select!`; child tasks run in a `JoinSet`.
-- Log with the `log` macros, never `println!`.
+- Log with the `log` macros, never `println!`. Messages start in lower case.
+- Clippy also checks the rules in `[workspace.lints]` (root `Cargo.toml`); see [arc42 chapter 8](docs/arc42/08_concepts.md).
 - Declare dependency versions only in the root `Cargo.toml` (`[workspace.dependencies]`); `Cargo.lock` is committed.
 - Mark known open problems in the code with `TODO(<ID>)`, using the ID from arc42 chapter 11.
 - Code, comments and documentation are written in English.

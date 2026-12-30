@@ -24,6 +24,8 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | TD-4 | P3 | The forwarding loops use `anyhow` internally. All library APIs have typed errors (#57). | Typed errors there, too. |
 | TD-6 | P2 | **IPv4 addresses only.** Host names, such as Docker service names, cannot be used as `app_addr`. | Accept host names and resolve them. |
 | TD-9 | P3 | `rustls::crypto::ring::default_provider` is deprecated since rustls 0.23.48 (no post-quantum key exchange). The warning is suppressed in `srp_proxy::crypto_provider`. | Decide between `aws-lc-rs`, which needs a C toolchain, and keeping `ring`, for both binaries. |
+| TD-10 | P3 | `srp_proxy/src/lib.rs` holds the options, the key files, the QUIC connection, the handshake and the run loop. The gateway has a module for each. The choice of the unspecified local address (`0.0.0.0` or `::`) exists three times (`srp_proxy::lib`, `srp_proxy::forward_udp`, `shared::syslog`). | Split it into `endpoint`, `handshake` and `lib`, like the gateway; one helper in `shared` for the address. |
+| TD-11 | P3 | **Long functions in the UDP path.** `forward_udp` has almost 100 lines in the gateway and in the proxy, because the loop also handles every single datagram. | One small function per direction; the loop only decides what to do next. |
 
 ## 11.2 Fixed
 

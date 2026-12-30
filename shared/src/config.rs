@@ -69,8 +69,8 @@ pub fn load<T: DeserializeOwned>(path: impl AsRef<Path>) -> Result<T, ConfigErro
 #[derive(Deserialize, Debug)]
 pub struct GatewayConfig {
     pub gateway: GatewaySettings,
-    pub logging: Option<Logging>,
-    pub healthchecks: Option<Healthcheck>,
+    pub logging: Option<LoggingSettings>,
+    pub healthchecks: Option<HealthchecksSettings>,
     pub syslog: Option<SyslogSettings>,
 }
 
@@ -104,8 +104,8 @@ impl GatewaySettings {
 #[derive(Deserialize, Debug)]
 pub struct ProxyConfig {
     pub proxy: ProxySettings,
-    pub logging: Option<Logging>,
-    pub healthchecks: Option<Healthcheck>,
+    pub logging: Option<LoggingSettings>,
+    pub healthchecks: Option<HealthchecksSettings>,
     pub syslog: Option<SyslogSettings>,
 }
 
@@ -168,14 +168,14 @@ where
 
 /// The optional `[logging]` section: additional logging to a file.
 #[derive(Deserialize, Debug)]
-pub struct Logging {
+pub struct LoggingSettings {
     pub log_file: PathBuf,
     pub log_level: Option<LevelFilter>,
 }
 
 /// The optional `[healthchecks]` section (healthchecks.io compatible).
 #[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
-pub struct Healthcheck {
+pub struct HealthchecksSettings {
     pub url: String,
     /// Heartbeat interval in seconds.
     pub interval: Option<u64>,
@@ -251,24 +251,26 @@ impl SyslogFacility {
 
 /// Use the `[healthchecks]` section, or else the `HEALTHCHECKS_URL`
 /// environment variable. Trailing slashes are removed from the URL.
-pub fn resolve_healthchecks(from_file: Option<Healthcheck>) -> Option<Healthcheck> {
+pub fn resolve_healthchecks(
+    from_file: Option<HealthchecksSettings>,
+) -> Option<HealthchecksSettings> {
     resolve_healthchecks_with(from_file, std::env::var("HEALTHCHECKS_URL").ok())
 }
 
 fn resolve_healthchecks_with(
-    from_file: Option<Healthcheck>,
+    from_file: Option<HealthchecksSettings>,
     from_env: Option<String>,
-) -> Option<Healthcheck> {
+) -> Option<HealthchecksSettings> {
     let config = from_file.or_else(|| {
         from_env
             .filter(|url| !url.trim().is_empty())
-            .map(|url| Healthcheck {
+            .map(|url| HealthchecksSettings {
                 url,
                 interval: None,
             })
     })?;
 
-    Some(Healthcheck {
+    Some(HealthchecksSettings {
         url: config.url.trim().trim_end_matches('/').to_owned(),
         interval: config.interval,
     })
@@ -427,13 +429,13 @@ mod tests {
 
     #[test]
     fn healthchecks_from_file_win_over_env() {
-        let file = Healthcheck {
+        let file = HealthchecksSettings {
             url: " https://hc/uuid/ ".into(),
             interval: Some(5),
         };
         assert_eq!(
             resolve_healthchecks_with(Some(file), Some("https://env".into())),
-            Some(Healthcheck {
+            Some(HealthchecksSettings {
                 url: "https://hc/uuid".into(),
                 interval: Some(5),
             })
@@ -444,7 +446,7 @@ mod tests {
     fn healthchecks_fall_back_to_env() {
         assert_eq!(
             resolve_healthchecks_with(None, Some("https://env/uuid/".into())),
-            Some(Healthcheck {
+            Some(HealthchecksSettings {
                 url: "https://env/uuid".into(),
                 interval: None,
             })
