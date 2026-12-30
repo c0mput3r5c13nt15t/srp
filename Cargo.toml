@@ -33,3 +33,9 @@ tokio = { version = "1.52.1", features = ["full"] }
 tokio-rustls = { version = "0.26.4", default-features = false, features = ["ring", "tls12"] }
 tokio-util = { version = "0.7.18", features = ["io-util"] }
 toml = "1.1.8"
+
+# Optimise across crates: a longer build for faster and smaller binaries
+# (docs/arc42/09_architecture_decisions.md, decision 17).
+[profile.release]
+lto = "fat"
+codegen-units = 1
