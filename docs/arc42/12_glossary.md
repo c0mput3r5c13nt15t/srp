@@ -16,9 +16,33 @@ An external user or system that connects to a port exposed by the gateway, e.g. 
 
 The private service that is exposed through srp, e.g. a web server or a game server. It runs next to the proxy and needs no changes to be used with srp.
 
+## Flow
+
+One TCP connection or one UDP session of a client. A UDP session is all datagrams to and from one client address until there has been no traffic for 120 seconds.
+
+## Event
+
+A message to the syslog server about a tunnel, a flow or a failed login. Not to be confused with the log.
+
+## Syslog
+
+A standard (RFC 5424) for sending log messages to a central server.
+
 ## Exposed port
 
 The public TCP or UDP port the gateway opens on behalf of a proxy (`expose_addr`/`expose_port` in the proxy config).
+
+## Shared port
+
+An exposed TCP port that several proxies use together. The gateway tells their clients apart by the server name.
+
+## Server name (SNI)
+
+The host name a TLS client sends unencrypted in its first message, the `ClientHello` (Server Name Indication). A proxy registers the names of its application with `server_names`.
+
+## Encrypted Client Hello (ECH)
+
+A TLS extension with which a client encrypts the server name. An observer, including the gateway, sees only the *public name* that the domain's owner has chosen.
 
 ## Proxy name
 

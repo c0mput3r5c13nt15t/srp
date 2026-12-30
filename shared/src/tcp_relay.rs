@@ -21,12 +21,13 @@
 //! Gateway and proxy do the same thing once a client connection has its own
 //! stream, so both use [`relay`].
 
-use quinn::{RecvStream, SendStream, VarInt};
+use quinn::{Connection, ConnectionError, RecvStream, SendStream, VarInt};
 use thiserror::Error;
 use tokio::{
     io::{AsyncReadExt, AsyncWriteExt},
     net::TcpStream,
 };
+use tokio_util::io::InspectWriter;
 
 /// First byte the gateway sends on every client stream.
 ///
@@ -45,6 +46,9 @@ pub enum RelayError {
 
     #[error("stream already closed")]
     Closed(#[from] quinn::ClosedStream),
+
+    #[error("tunnel closed")]
+    TunnelClosed(#[source] ConnectionError),
 
     #[error("unexpected first byte {0} on a client stream")]
     UnexpectedOpening(u8),
@@ -71,32 +75,64 @@ pub async fn expect_announcement(recv: &mut RecvStream) -> Result<(), RelayError
 /// side (BUG-3). An error in either direction aborts both, and the abort is
 /// passed on as a reset: a truncated transfer must not look like a complete
 /// one (BUG-20).
+///
+/// It also ends when `tunnel`, the connection the stream belongs to, closes.
+/// The streams alone do not show that while there is nothing to write, e.g.
+/// after the client has finished sending (BUG-22).
+///
+/// `into_tunnel` and `out_of_tunnel` are told how many bytes were forwarded
+/// in each direction.
 pub async fn relay(
+    tunnel: &Connection,
+    tcp: TcpStream,
+    send: SendStream,
+    recv: RecvStream,
+    into_tunnel: impl Fn(usize),
+    out_of_tunnel: impl Fn(usize),
+) -> Result<(), RelayError> {
+    relay_after(&[], tunnel, tcp, send, recv, into_tunnel, out_of_tunnel).await
+}
+
+/// Like [`relay`], for a connection from which `received` has already been
+/// read. Sends these bytes into the tunnel first and counts them, too.
+pub async fn relay_after(
+    received: &[u8],
+    tunnel: &Connection,
     mut tcp: TcpStream,
     mut send: SendStream,
     mut recv: RecvStream,
+    into_tunnel: impl Fn(usize),
+    out_of_tunnel: impl Fn(usize),
 ) -> Result<(), RelayError> {
     let (mut tcp_read, mut tcp_write) = tcp.split();
 
     let tcp_to_tunnel = async {
-        tokio::io::copy(&mut tcp_read, &mut send).await?;
+        let mut counted = InspectWriter::new(&mut send, |data: &[u8]| into_tunnel(data.len()));
+        counted.write_all(received).await?;
+        tokio::io::copy(&mut tcp_read, &mut counted).await?;
         send.finish()?;
         Ok::<_, RelayError>(())
     };
     let tunnel_to_tcp = async {
-        tokio::io::copy(&mut recv, &mut tcp_write).await?;
+        let mut counted =
+            InspectWriter::new(&mut tcp_write, |data: &[u8]| out_of_tunnel(data.len()));
+        tokio::io::copy(&mut recv, &mut counted).await?;
         tcp_write.shutdown().await?;
         Ok::<_, RelayError>(())
     };
 
-    let result = tokio::try_join!(tcp_to_tunnel, tunnel_to_tcp);
+    let result = tokio::select! {
+        biased;
+        result = async { tokio::try_join!(tcp_to_tunnel, tunnel_to_tcp) } => result.map(|_| ()),
+        reason = tunnel.closed() => Err(RelayError::TunnelClosed(reason)),
+    };
     if result.is_err() {
         abort_stream(send, recv);
         // Closing with zero linger sends a TCP reset instead of a normal
         // end. It fails only if the socket is already unusable.
         let _ = tcp.set_zero_linger();
     }
-    result.map(|_| ())
+    result
 }
 
 /// Abort both directions of a client stream.

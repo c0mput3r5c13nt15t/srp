@@ -117,7 +117,7 @@ For more speed, avoid the splitting with `MTU = 1360` in the `[Interface]` secti
 | 1,360 | 1,392 bytes | 1 | 854 Mbit/s |
 | 1,280 | 1,312 bytes | 1 | 848 Mbit/s |
 
-Measured on 29 December 2026 with `iperf3` over one TCP connection (median of three runs of 3 s) and `wireguard-go`, with everything on one 4-core virtual server. The values show the effect of the MTU, not the speed of a real network. Why the limit exists is explained in [arc42 chapter 9, decision 12](../arc42/09_architecture_decisions.md#decision-12-split-udp-datagrams-that-do-not-fit-into-a-quic-packet).
+Measured on 29 December 2026 with `iperf3` over one TCP connection (median of three runs of 3 s) and `wireguard-go`, with everything on one 4-core virtual server. The values show the effect of the MTU, not the speed of a real network. Why the limit exists is explained in [arc42 chapter 9, decision 15](../arc42/09_architecture_decisions.md#decision-15-split-udp-datagrams-that-do-not-fit-into-a-quic-packet).
 
 **Gateway and proxy must both be version 1.2 or newer.** Older versions drop the large packets: the VPN connects and `ping` works, but downloads hang.
 

@@ -8,5 +8,8 @@ private_key = "./examples/keys/sample_privkey_gateway.pem"
 "udp_proxy" = "./examples/keys/sample_pubkey_udp.pem"
 
 [gateway.allowed_ports]
-"tcp_proxy" = [8080]
+"tcp_proxy" = [8080, 8443]
 "udp_proxy" = [8081]
+
+[syslog]
+server = "172.25.0.9:5514"

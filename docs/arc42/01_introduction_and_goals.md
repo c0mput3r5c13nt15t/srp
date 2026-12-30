@@ -20,7 +20,8 @@ Expose self-hosted apps from your home network to the internet via an external g
 + Monitoring via Healthchecks
 #### Could have
 + Automatic TLS certificates (letsencrypt certbot)
-+ IDS/IPS integration
++ IDS/IPS integration: monitoring of the forwarded traffic with syslog
++ Several HTTPS services on one port (SNI routing)
 + VPN access for users, with existing WireGuard clients
 #### Won't have
 + Client application
@@ -48,12 +49,12 @@ Expose self-hosted apps from your home network to the internet via an external g
 + Fancy UI
 
 
-## Status of the requirements (v1.0)
+## Status of the requirements
 
 | Requirement | Priority | Status |
 |---|---|---|
 | Proxy TCP connections (incl. HTTP/HTTPS, end-to-end TLS) | Must | ✅ |
-| Proxy UDP connections | Must | ✅ Datagrams of any size (chapter 9, decision 12) |
+| Proxy UDP connections | Must | ✅ Datagrams of any size (since 1.2; chapter 9, decision 15) |
 | Secure authentication of proxies to the gateway | Must | ✅ Ed25519 challenge-response bound to the TLS session. The proxy also verifies the gateway's key |
 | Configurable logging | Must | ✅ stdout + optional log file |
 | Configuration via TOML, CLI | Must | ✅ |
@@ -67,9 +68,11 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Run as systemd service | Should | ✅ [Guide](../user/systemd.md) with unit files |
 | Docker images | Could | ✅ Published on `ghcr.io` for every version |
 | Automatic deployment (Ansible) | Could | ✅ [Playbook](../user/ansible.md) for gateway and proxies |
+| Several HTTPS services on one port | Could | ✅ since 1.1: SNI routing (chapter 9, decision 12) |
 | Resilience to (D)DoS | Could | ⚠️ Partly: handshake timeout, limited pending handshakes, bounded UDP state (SEC-4, SEC-6) |
-| VPN access for users (project proposal) | Could | ✅ With a standard WireGuard server next to the proxy (chapter 9, decision 13; [guide](../user/wireguard.md)) |
-| Automatic TLS certificates, IDS/IPS | Could | ❌ Not planned for v1 |
+| VPN access for users (project proposal) | Could | ✅ since 1.2: with a standard WireGuard server next to the proxy (chapter 9, decision 16; [guide](../user/wireguard.md)) |
+| IDS/IPS integration | Could | ✅ since 1.1: gateway and proxy report connections, traffic and failed logins to a [syslog server](../user/monitoring.md) (chapter 9, decision 14). SRP does not detect or block attacks itself. |
+| Automatic TLS certificates | Could | ❌ Not planned for v1 |
 
 ## Quality Goals
 

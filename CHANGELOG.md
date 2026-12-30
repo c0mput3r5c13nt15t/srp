@@ -2,12 +2,18 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Gateway and proxy of the same version always work together.
 
-## 1.2.0 (unreleased)
+## 1.2.0
 
 **Update gateway and proxies together:** older versions do not understand the fragments of large UDP datagrams.
 
 - UDP datagrams of any size are forwarded. Until now, those above about 1,400 bytes were dropped (BUG-7).
 - Guide, Ansible role and automatic test for [VPN access with WireGuard](docs/user/wireguard.md).
+
+## 1.1.0
+
+- Several HTTPS services can share one port: the gateway picks the proxy by the server name (SNI). New options `server_names` (proxy) and `allowed_server_names` (gateway), see the [user guide](docs/user/sni-routing.md). Update the gateway before you use `server_names`.
+- Gateway and proxy can report tunnels, client connections, traffic and failed logins to a syslog server (`[syslog]`, [guide](docs/user/monitoring.md)).
+- Fixed: the proxy kept running without a tunnel after the gateway had gone, if a client connection was half-closed at that moment.
 
 ## 1.0.0
 

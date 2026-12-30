@@ -20,7 +20,7 @@
 //! port are tagged with a per-client id and sent as QUIC datagrams
 //! (see `shared::datagram` and `shared::fragmentation`).
 
-use std::{collections::HashMap, net::SocketAddr, time::Duration};
+use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::Result;
 use log::{debug, info, warn};
@@ -32,6 +32,7 @@ use shared::{
         UDP_BUFFER_SIZE_BYTES,
     },
     fragmentation,
+    traffic::{Flow, FlowResult, TunnelMonitor},
 };
 use tokio::{net::UdpSocket, time::Instant};
 use tokio_util::sync::CancellationToken;
@@ -41,10 +42,11 @@ use tokio_util::sync::CancellationToken;
 pub async fn forward_udp(
     connection: Connection,
     socket: UdpSocket,
+    monitor: &Arc<TunnelMonitor>,
     shutdown: CancellationToken,
 ) -> Result<()> {
     let mut buf = vec![0u8; UDP_BUFFER_SIZE_BYTES];
-    let mut clients = Clients::new(MAX_CLIENTS);
+    let mut clients = Clients::new(MAX_CLIENTS, Arc::clone(monitor));
     let mut sweep = tokio::time::interval(CLIENT_SWEEP_INTERVAL);
     let mut sender = fragmentation::Sender::default();
     let mut receiver = fragmentation::Receiver::default();
@@ -84,9 +86,11 @@ pub async fn forward_udp(
                         continue;
                     }
                 };
-                let id = clients.id_for(addr, Instant::now());
+                let Some((id, client)) = clients.by_addr(addr, Instant::now()) else {
+                    continue;
+                };
                 match sender.send(&connection, datagram::encode(id, &buf[..len])) {
-                    Ok(()) => {}
+                    Ok(()) => client.flow.count_in(len),
                     Err(SendDatagramError::ConnectionLost(_)) => break,
                     Err(e) => debug!("[udp] cannot forward datagram from {addr}: {e}"),
                 }
@@ -118,12 +122,13 @@ pub async fn forward_udp(
                         continue;
                     }
                 };
-                let Some(addr) = clients.addr_for(id, Instant::now()) else {
+                let Some(client) = clients.by_id(id, Instant::now()) else {
                     debug!("[udp] dropping datagram for unknown or expired client {id}");
                     continue;
                 };
-                if let Err(e) = socket.send_to(payload, addr).await {
-                    debug!("[udp] send to client {addr} failed: {e}");
+                match socket.send_to(payload, client.addr).await {
+                    Ok(_) => client.flow.count_out(payload.len()),
+                    Err(e) => debug!("[udp] send to client {} failed: {e}", client.addr),
                 }
             }
         }
@@ -135,47 +140,62 @@ pub async fn forward_udp(
 /// Maps client addresses to tunnel client ids and back. Ids are never reused.
 struct Clients {
     ids: HashMap<SocketAddr, ClientId>,
-    addrs: ClientTable<SocketAddr>,
+    clients: ClientTable<Client>,
     next_id: ClientId,
+    monitor: Arc<TunnelMonitor>,
+}
+
+struct Client {
+    addr: SocketAddr,
+    flow: Flow,
 }
 
 impl Clients {
-    fn new(max: usize) -> Self {
+    fn new(max: usize, monitor: Arc<TunnelMonitor>) -> Self {
         Self {
             ids: HashMap::new(),
-            addrs: ClientTable::new(max),
+            clients: ClientTable::new(max),
             next_id: 1,
+            monitor,
         }
     }
 
-    /// Id of `addr`, assigning a new one if needed.
-    fn id_for(&mut self, addr: SocketAddr, now: Instant) -> ClientId {
-        if let Some(&id) = self.ids.get(&addr) {
-            self.addrs.get(id, now);
-            return id;
-        }
+    /// The client at `addr`, which is added if it is new.
+    fn by_addr(&mut self, addr: SocketAddr, now: Instant) -> Option<(ClientId, &Client)> {
+        let id = match self.ids.get(&addr) {
+            Some(&id) => id,
+            None => self.add(addr, now),
+        };
+        Some((id, self.by_id(id, now)?))
+    }
+
+    /// Client `id`, if it is still known.
+    fn by_id(&mut self, id: ClientId, now: Instant) -> Option<&Client> {
+        self.clients.get(id, now).map(|client| &*client)
+    }
+
+    fn add(&mut self, addr: SocketAddr, now: Instant) -> ClientId {
         let id = self.next_id;
         // u64 ids cannot realistically run out; wrapping would only matter
         // after 2^64 clients.
         self.next_id = self.next_id.wrapping_add(1);
+        let mut flow = self.monitor.flow(Some(addr));
+        flow.set_id(id);
         self.ids.insert(addr, id);
-        if let Some(evicted) = self.addrs.insert(id, addr, now) {
-            debug!("[udp] client limit reached, forgot {evicted}");
-            self.ids.remove(&evicted);
+        if let Some(mut evicted) = self.clients.insert(id, Client { addr, flow }, now) {
+            debug!("[udp] client limit reached, forgot {}", evicted.addr);
+            evicted.flow.set_result(FlowResult::Displaced);
+            self.ids.remove(&evicted.addr);
         }
         id
     }
 
-    /// Address of client `id`, if it is still known.
-    fn addr_for(&mut self, id: ClientId, now: Instant) -> Option<SocketAddr> {
-        self.addrs.get(id, now).copied()
-    }
-
     /// Forget clients idle for longer than `timeout`. Returns how many.
     fn remove_idle(&mut self, now: Instant, timeout: Duration) -> usize {
-        let removed = self.addrs.remove_idle(now, timeout);
-        for addr in &removed {
-            self.ids.remove(addr);
+        let mut removed = self.clients.remove_idle(now, timeout);
+        for client in &mut removed {
+            client.flow.set_result(FlowResult::Idle);
+            self.ids.remove(&client.addr);
         }
         removed.len()
     }
@@ -184,6 +204,37 @@ impl Clients {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use shared::{
+        config::{SyslogFacility, SyslogSettings, SyslogTransport},
+        protocol::Protocol,
+        syslog::Syslog,
+        traffic::TunnelInfo,
+    };
+
+    fn new_clients(max: usize) -> Clients {
+        monitored_clients(max, Syslog::default())
+    }
+
+    fn monitored_clients(max: usize, syslog: Syslog) -> Clients {
+        let tunnel = TunnelInfo {
+            proxy: "test",
+            peer: addr(7000),
+            protocol: Protocol::Udp,
+            exposed: addr(80),
+            app: None,
+        };
+        Clients::new(max, TunnelMonitor::start(syslog, tunnel))
+    }
+
+    impl Clients {
+        fn id_for(&mut self, addr: SocketAddr, now: Instant) -> ClientId {
+            self.by_addr(addr, now).expect("known or added").0
+        }
+
+        fn addr_for(&mut self, id: ClientId, now: Instant) -> Option<SocketAddr> {
+            self.by_id(id, now).map(|client| client.addr)
+        }
+    }
 
     fn addr(port: u16) -> SocketAddr {
         SocketAddr::from(([192, 0, 2, 1], port))
@@ -192,7 +243,7 @@ mod tests {
     #[test]
     fn same_address_gets_same_id_and_ids_are_not_reused() {
         let now = Instant::now();
-        let mut clients = Clients::new(10);
+        let mut clients = new_clients(10);
         let a = clients.id_for(addr(1), now);
         let b = clients.id_for(addr(2), now);
         assert_ne!(a, b);
@@ -212,7 +263,7 @@ mod tests {
     #[test]
     fn answers_from_the_application_keep_a_client_alive() {
         let start = Instant::now();
-        let mut clients = Clients::new(10);
+        let mut clients = new_clients(10);
         let id = clients.id_for(addr(1), start);
         clients.addr_for(id, start + Duration::from_secs(90));
 
@@ -225,7 +276,7 @@ mod tests {
     #[test]
     fn flood_of_addresses_does_not_lock_out_new_clients() {
         let now = Instant::now();
-        let mut clients = Clients::new(2);
+        let mut clients = new_clients(2);
         let active = clients.id_for(addr(1), now);
         for port in 1000..2000 {
             clients.id_for(addr(port), now);
@@ -233,6 +284,38 @@ mod tests {
         }
         let new = clients.id_for(addr(2), now);
         assert_eq!(clients.addr_for(new, now), Some(addr(2)));
-        assert_eq!((clients.ids.len(), clients.addrs.len()), (2, 2));
+        assert_eq!((clients.ids.len(), clients.clients.len()), (2, 2));
+    }
+
+    #[tokio::test]
+    async fn events_say_why_a_client_was_forgotten() {
+        let server = UdpSocket::bind("127.0.0.1:0").await.unwrap();
+        let settings = SyslogSettings {
+            server: server.local_addr().unwrap(),
+            transport: SyslogTransport::Udp,
+            facility: SyslogFacility::Daemon,
+            flows: true,
+            summary_interval: 0,
+            max_messages_per_minute: std::num::NonZeroU32::MAX,
+        };
+        let (syslog, task) = Syslog::start(&settings, "test");
+        let now = Instant::now();
+        let mut clients = monitored_clients(1, syslog);
+        clients.id_for(addr(1), now);
+        clients.id_for(addr(2), now); // takes the only place
+        clients.remove_idle(now + Duration::from_secs(10), Duration::from_secs(1));
+        clients.id_for(addr(3), now);
+        drop(clients); // the tunnel ends
+        task.finish().await;
+
+        let mut buf = [0; 2048];
+        for expected in ["TUNNEL_UP", "displaced", "idle", "tunnel_closed"] {
+            let len = tokio::time::timeout(Duration::from_secs(5), server.recv(&mut buf))
+                .await
+                .expect("event is missing")
+                .unwrap();
+            let event = std::str::from_utf8(&buf[..len]).unwrap();
+            assert!(event.contains(expected), "expected {expected}: {event}");
+        }
     }
 }

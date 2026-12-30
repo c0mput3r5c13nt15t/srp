@@ -26,10 +26,16 @@ async fn main() -> Result<()> {
     let config: config::ProxyConfig = config::load(&args.config)?;
     logging::init_from(&args, config.logging.as_ref())?;
 
-    let options = ProxyOptions::from_settings(&config.proxy)?;
-    service::run("proxy", config.healthchecks, |shutdown| {
-        run_proxy(options, shutdown)
-    })
+    let mut options = ProxyOptions::from_settings(&config.proxy)?;
+    service::run(
+        "proxy",
+        config.healthchecks,
+        config.syslog,
+        |shutdown, syslog| {
+            options.syslog = syslog;
+            run_proxy(options, shutdown)
+        },
+    )
     .await?;
     Ok(())
 }

@@ -5,19 +5,21 @@
 #
 # End-to-end test of the real binaries across separate network namespaces.
 # It uses the same addresses and config files as testing/compose.yml
-# (gateway.toml, proxy.toml, proxy-udp.toml), but needs no Docker and no
+# (gateway.toml, proxy.toml, proxy-udp.toml), plus two proxies that share a
+# port (proxy-tls-app.toml, proxy-tls-www.toml). It needs no Docker and no
 # root (unprivileged user namespaces; in CI it runs under sudo):
 #
 #   client, gateway ── 172.25.0.0/24 ── proxies ── 172.26.0.0/24 ── applications
 #   (this namespace)    "internet"      (ns 2)     "home"           (ns 3)
-#   172.25.0.2                          .25.0.3    .26.0.3           .26.0.4 (HTTP :80)
-#                                                                    .26.0.5 (UDP echo :5353)
+#   172.25.0.2                          .25.0.3    .26.0.3           .26.0.4 (HTTP :80, HTTPS :8443, :8444)
+#   172.25.0.9 (syslog :5514)                                        .26.0.5 (UDP echo :5353)
 #
-# Checks TCP (HTTP via the tunnel) and UDP (echo via the tunnel), and that
-# gateway and UDP proxy survive running out of file descriptors.
+# Checks TCP (HTTP via the tunnel), UDP (echo via the tunnel), SNI routing
+# (two HTTPS applications on one port) and the syslog events, and that gateway
+# and UDP proxy survive running out of file descriptors.
 #
 # Usage: testing/netns-e2e.sh [BIN_DIR]    (default: target/debug)
-# Needs: unshare, nsenter, prlimit (util-linux), ip (iproute2), python3.
+# Needs: unshare, nsenter, prlimit (util-linux), ip (iproute2), python3, curl, openssl.
 
 set -euo pipefail
 
@@ -82,6 +84,7 @@ done
 ip link add inet0 type veth peer name inet1
 ip link set inet1 netns "$PROXY_NS"
 ip addr add 172.25.0.2/24 dev inet0
+ip addr add 172.25.0.9/24 dev inet0
 ip link set inet0 up
 in_ns "$PROXY_NS" sh -c 'ip link set lo up && ip addr add 172.25.0.3/24 dev inet1 && ip link set inet1 up'
 
@@ -101,6 +104,23 @@ PIDS+=($!)
 exec_in_ns "$APP_NS" python3 "$REPO/testing/udp_echo.py" 172.26.0.5 5353 > "$WORK/app-udp.log" 2>&1 &
 PIDS+=($!)
 
+step "starting HTTPS applications (app.example.com on 172.26.0.4:8443, www.example.com on :8444)"
+for service in app:8443 www:8444; do
+    name=${service%:*}
+    openssl req -x509 -newkey ed25519 -nodes -days 1 -subj "/CN=$name.example.com" \
+        -addext "subjectAltName=DNS:$name.example.com" \
+        -keyout "$WORK/$name.key" -out "$WORK/$name.crt" 2> /dev/null
+    mkdir "$WORK/tls-$name"
+    echo "hello from $name" > "$WORK/tls-$name/index.html"
+    (cd "$WORK/tls-$name" && exec_in_ns "$APP_NS" openssl s_server -quiet -WWW \
+        -accept "172.26.0.4:${service#*:}" -cert "$WORK/$name.crt" -key "$WORK/$name.key") \
+        > "$WORK/app-$name.log" 2>&1 &
+    PIDS+=($!)
+done
+step "starting syslog server on 172.25.0.9:5514"
+python3 "$REPO/testing/syslog_server.py" 172.25.0.9 5514 > "$WORK/syslog.log" 2>&1 &
+PIDS+=($!)
+
 # ---------------------------------------------------- gateway and proxies
 # The configs use paths relative to the repository root, like the Docker
 # images (WORKDIR /app).
@@ -115,8 +135,8 @@ for _ in {1..100}; do
     sleep 0.1
 done
 
-step "starting proxies in their own namespace (testing/proxy.toml, testing/proxy-udp.toml)"
-for config in proxy proxy-udp; do
+step "starting proxies in their own namespace (testing/proxy*.toml)"
+for config in proxy proxy-tls-app proxy-tls-www proxy-udp; do
     exec_in_ns "$PROXY_NS" "$BIN_DIR/srp_proxy" -c "testing/$config.toml" -d > "$WORK/$config.log" 2>&1 &
     PROXY=$! # in the end: the UDP proxy
     PIDS+=("$PROXY")
@@ -154,6 +174,40 @@ while True:
         if time.time() > deadline:
             raise SystemExit("UDP: no answer through the tunnel")
 assert data == b"ping through the tunnel", f"UDP: unexpected answer {data!r}"
+print("    ok")
+EOF
+
+step "SNI: two HTTPS applications share 172.25.0.2:8443"
+for name in app www; do
+    # Each certificate is only valid for its own application.
+    answer=$(curl --silent --show-error --fail --max-time 5 --retry 15 --retry-delay 1 --retry-all-errors \
+        --noproxy '*' --cacert "$WORK/$name.crt" --resolve "$name.example.com:8443:172.25.0.2" \
+        "https://$name.example.com:8443/index.html")
+    [[ $answer == "hello from $name" ]] || { echo "SNI: unexpected answer '$answer'" >&2; exit 1; }
+done
+if curl --silent --insecure --max-time 5 --noproxy '*' --resolve "other.example.com:8443:172.25.0.2" \
+    https://other.example.com:8443/; then
+    echo "SNI: a client with an unknown server name was accepted" >&2
+    exit 1
+fi
+echo "    ok"
+
+step "syslog: gateway (UDP) and proxy (TCP) report the HTTP request (#21)"
+python3 - "$WORK/syslog.log" <<'EOF'
+import re, sys, time
+
+deadline = time.time() + 10
+while True:
+    log = open(sys.argv[1]).read()
+    at_gateway = re.search(r"srp_gateway \d+ FLOW - client=172\.25\.0\.2:\d+ .* (flow=\d+) .*"
+                           r"(bytes_in=[1-9]\d* bytes_out=[1-9]\d*) result=closed", log)
+    # The proxy reports the same flow number and the same byte counts.
+    if at_gateway and re.search(rf"srp_proxy \d+ FLOW - .* app=172\.26\.0\.4:80 {at_gateway[1]} "
+                                rf".*{at_gateway[2]} result=closed", log):
+        break
+    if time.time() > deadline:
+        raise SystemExit("syslog: no matching FLOW events of gateway and proxy")
+    time.sleep(0.2)
 print("    ok")
 EOF
 

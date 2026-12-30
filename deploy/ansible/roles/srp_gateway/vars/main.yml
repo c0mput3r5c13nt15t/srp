@@ -7,6 +7,7 @@ srp_gateway_proxies: >-
   {%- set _ = proxies.append({
         'name': service.name,
         'port': service.expose_port,
+        'server_names': service.server_names | default([]),
         'key': hostvars[host].srp_host_keys[service.name],
       }) -%}
   {%- endfor -%}

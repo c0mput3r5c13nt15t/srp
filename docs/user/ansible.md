@@ -27,6 +27,7 @@ Always run the playbook for **all** hosts, not with `--limit`: the gateway needs
 | `srp_services` | each proxy host | yes | List of services to expose, see below |
 | `srp_gateway_bind_addr` | `srp_gateway` | no (`0.0.0.0`) | Address on which the gateway accepts tunnels |
 | `srp_gateway_bind_port` | `srp_gateway` | no (`7000`) | UDP port for the tunnels |
+| `srp_syslog` | all hosts or a single one | no | Options of the [`[syslog]` section](configuration.md#syslog-both-components-optional), e.g. `{server: "192.0.2.5:514"}` |
 | `srp_wireguard_clients` | a proxy host | no | Devices for the optional [VPN](wireguard.md#with-ansible): `name`, `public_key` and `address` of each. Installs a WireGuard server on this host. |
 | `srp_wireguard_address` | a proxy host | no (`10.8.0.1/24`) | Address of the server in the VPN, and the size of its network |
 | `srp_wireguard_port` | a proxy host | no (`51820`) | UDP port of the WireGuard server. An entry in `srp_services` must have it as `app_port`. |
@@ -42,6 +43,7 @@ Each entry in `srp_services` becomes one proxy (`srp_proxy@<name>`):
 | `expose_port` | yes | Port to open on the gateway. The gateway allows this proxy no other port. |
 | `expose_addr` | no (`0.0.0.0`) | Address to open on the gateway |
 | `protocol` | yes | `tcp` or `udp` |
+| `server_names` | no | List of host names. Services with the same `expose_port` then [share the port](sni-routing.md). The gateway allows this proxy no other names. |
 
 ## Changes and updates
 

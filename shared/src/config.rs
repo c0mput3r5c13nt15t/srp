@@ -24,14 +24,18 @@
 use std::{
     collections::HashMap,
     net::{IpAddr, Ipv4Addr, SocketAddr},
+    num::NonZeroU32,
     path::{Path, PathBuf},
 };
 
 use log::LevelFilter;
-use serde::{Deserialize, de::DeserializeOwned};
+use serde::{Deserialize, Deserializer, de::DeserializeOwned, de::Error as _};
 use thiserror::Error;
 
-use crate::protocol::{Protocol, ProxyConfigRequest};
+use crate::{
+    protocol::{Protocol, ProxyConfigRequest},
+    server_name::ServerName,
+};
 
 #[derive(Debug, Error)]
 pub enum ConfigError {
@@ -67,6 +71,7 @@ pub struct GatewayConfig {
     pub gateway: GatewaySettings,
     pub logging: Option<Logging>,
     pub healthchecks: Option<Healthcheck>,
+    pub syslog: Option<SyslogSettings>,
 }
 
 /// The `[gateway]` section.
@@ -82,6 +87,10 @@ pub struct GatewaySettings {
     /// any port.
     #[serde(default)]
     pub allowed_ports: HashMap<String, Vec<u16>>,
+    /// Proxy name → server names it may use on shared ports. A proxy without
+    /// an entry may use any name.
+    #[serde(default)]
+    pub allowed_server_names: HashMap<String, Vec<ServerName>>,
 }
 
 impl GatewaySettings {
@@ -97,6 +106,7 @@ pub struct ProxyConfig {
     pub proxy: ProxySettings,
     pub logging: Option<Logging>,
     pub healthchecks: Option<Healthcheck>,
+    pub syslog: Option<SyslogSettings>,
 }
 
 /// The `[proxy]` section.
@@ -113,6 +123,10 @@ pub struct ProxySettings {
     pub expose_addr: Ipv4Addr,
     pub expose_port: u16,
     pub protocol: Protocol,
+    /// Share `expose_port` with other proxies and only receive the TLS
+    /// clients that ask for one of these names. Empty: the whole port.
+    #[serde(default, deserialize_with = "at_least_one")]
+    pub server_names: Vec<ServerName>,
     /// Path of the proxy's private key (PEM, PKCS#8).
     pub private_key: PathBuf,
 }
@@ -132,8 +146,24 @@ impl ProxySettings {
             expose_addr: self.expose_addr,
             expose_port: self.expose_port,
             protocol: self.protocol,
+            server_names: self.server_names.clone(),
         }
     }
+}
+
+/// `server_names = []` probably means "no clients". Without this check it
+/// would mean the opposite: the whole port.
+fn at_least_one<'de, D>(deserializer: D) -> Result<Vec<ServerName>, D::Error>
+where
+    D: Deserializer<'de>,
+{
+    let names = Vec::deserialize(deserializer)?;
+    if names.is_empty() {
+        return Err(D::Error::custom(
+            "server_names must not be empty (remove it to expose the whole port)",
+        ));
+    }
+    Ok(names)
 }
 
 /// The optional `[logging]` section: additional logging to a file.
@@ -149,6 +179,74 @@ pub struct Healthcheck {
     pub url: String,
     /// Heartbeat interval in seconds.
     pub interval: Option<u64>,
+}
+
+/// The optional `[syslog]` section: events about forwarded traffic, see
+/// [`crate::syslog`].
+#[derive(Deserialize, Clone, Debug, PartialEq, Eq)]
+pub struct SyslogSettings {
+    pub server: SocketAddr,
+    #[serde(default)]
+    pub transport: SyslogTransport,
+    #[serde(default)]
+    pub facility: SyslogFacility,
+    /// Send an event for every finished client connection or UDP session.
+    #[serde(default = "default_flows")]
+    pub flows: bool,
+    /// Seconds between two traffic summaries per tunnel; 0 turns them off.
+    #[serde(default = "default_summary_interval")]
+    pub summary_interval: u64,
+    /// Limit for each kind of event, see [`crate::syslog`].
+    #[serde(default = "default_max_messages_per_minute")]
+    pub max_messages_per_minute: NonZeroU32,
+}
+
+fn default_flows() -> bool {
+    true
+}
+
+fn default_summary_interval() -> u64 {
+    300
+}
+
+fn default_max_messages_per_minute() -> NonZeroU32 {
+    const { NonZeroU32::new(300).unwrap() }
+}
+
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SyslogTransport {
+    /// RFC 5426: one message per datagram.
+    #[default]
+    Udp,
+    /// RFC 6587 with octet counting.
+    Tcp,
+}
+
+/// Syslog facility: the category under which the server files the events.
+#[derive(Deserialize, Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SyslogFacility {
+    User = 1,
+    #[default]
+    Daemon = 3,
+    Auth = 4,
+    AuthPriv = 10,
+    Local0 = 16,
+    Local1,
+    Local2,
+    Local3,
+    Local4,
+    Local5,
+    Local6,
+    Local7,
+}
+
+impl SyslogFacility {
+    /// Numerical code (RFC 5424, table 1).
+    pub fn code(self) -> u8 {
+        self as u8
+    }
 }
 
 /// Use the `[healthchecks]` section, or else the `HEALTHCHECKS_URL`
@@ -191,7 +289,9 @@ mod tests {
         for file in [
             "examples/tcp/gateway.toml",
             "examples/udp/gateway.toml",
+            "examples/sni/gateway.toml",
             "examples/logging/gateway.toml",
+            "examples/syslog/gateway.toml",
             "testing/gateway.toml",
             "deploy/docker/gateway/gateway.toml",
         ] {
@@ -206,7 +306,12 @@ mod tests {
         for file in [
             "examples/tcp/proxy.toml",
             "examples/udp/proxy.toml",
+            "examples/sni/proxy-app.toml",
+            "examples/sni/proxy-www.toml",
+            "examples/syslog/proxy.toml",
             "testing/proxy.toml",
+            "testing/proxy-tls-app.toml",
+            "testing/proxy-tls-www.toml",
             "testing/proxy-udp.toml",
             "testing/proxy-wireguard.toml",
             "deploy/docker/proxy/proxy.toml",
@@ -227,6 +332,7 @@ mod tests {
                 expose_addr: Ipv4Addr::LOCALHOST,
                 expose_port: 8080,
                 protocol: Protocol::Udp,
+                server_names: vec![],
             }
         );
     }
@@ -259,6 +365,65 @@ mod tests {
         ))
         .unwrap();
         assert_eq!(with.gateway.allowed_ports["web"], [80, 443]);
+    }
+
+    #[test]
+    fn server_names_are_validated() {
+        let example = std::fs::read_to_string(repo_file("examples/sni/proxy-app.toml")).unwrap();
+        let config: ProxyConfig = toml::from_str(&example).unwrap();
+        assert_eq!(
+            config.proxy.config_request().server_names,
+            ["app.localhost".parse().unwrap()]
+        );
+
+        for (value, reason) in [
+            ("[]", "must not be empty"),
+            (r#"["https://app.localhost"]"#, "invalid server name"),
+        ] {
+            let broken = example.replace(r#"["app.localhost"]"#, value);
+            let err = toml::from_str::<ProxyConfig>(&broken).unwrap_err();
+            assert!(err.message().contains(reason), "{err}");
+        }
+    }
+
+    #[test]
+    fn syslog_needs_only_a_server() {
+        let minimal: SyslogSettings = toml::from_str("server = \"192.0.2.5:514\"").unwrap();
+        assert_eq!(
+            minimal,
+            SyslogSettings {
+                server: "192.0.2.5:514".parse().unwrap(),
+                transport: SyslogTransport::Udp,
+                facility: SyslogFacility::Daemon,
+                flows: true,
+                summary_interval: 300,
+                max_messages_per_minute: NonZeroU32::new(300).unwrap(),
+            }
+        );
+    }
+
+    #[test]
+    fn invalid_syslog_settings_are_rejected() {
+        for wrong in [
+            "transport = \"tls\"",
+            "facility = \"local8\"",
+            "max_messages_per_minute = 0",
+        ] {
+            let config = format!("server = \"192.0.2.5:514\"\n{wrong}");
+            assert!(
+                toml::from_str::<SyslogSettings>(&config).is_err(),
+                "{wrong}"
+            );
+        }
+        assert!(toml::from_str::<SyslogSettings>("server = \"192.0.2.5\"").is_err());
+    }
+
+    #[test]
+    fn syslog_facilities_have_the_codes_of_the_rfc() {
+        assert_eq!(SyslogFacility::Daemon.code(), 3);
+        assert_eq!(SyslogFacility::AuthPriv.code(), 10);
+        assert_eq!(SyslogFacility::Local0.code(), 16);
+        assert_eq!(SyslogFacility::Local7.code(), 23);
     }
 
     #[test]

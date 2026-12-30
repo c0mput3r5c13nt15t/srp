@@ -52,6 +52,8 @@ This is the baseline model for exposing a service behind NAT.
 
 Multiple services can be exposed by running multiple proxies or by assigning multiple public ports. The architecture supports this as long as ports and exposure configuration remain explicit.
 
+HTTPS services can also share one public port, usually 443. Each proxy then names the host names of its service, and the gateway tells the clients apart by SNI. The services can be in different private networks. See the [user guide](../user/sni-routing.md).
+
 ### UDP deployment
 
 The same topology can be used for UDP services, with the gateway binding a public UDP socket and relaying datagrams to the local application.
@@ -83,8 +85,10 @@ Both components are configured via TOML files. The configuration defines:
 - keys: each side has its own private key and knows the public key of the other side
 - local application target
 - public exposure target
-- optionally, which ports each proxy may expose
+- optionally, the server names for which a proxy receives clients on a shared port
+- optionally, which ports and server names each proxy may expose
 - protocol type
+- optionally, a syslog server for events about the forwarded traffic
 
 ## Packaging and operation
 
@@ -95,7 +99,7 @@ Both components are configured via TOML files. The configuration defines:
 | Docker images | `srp_*/Dockerfile`: multi-stage build, slim Debian runtime, non-root user. Published on `ghcr.io` for every version. Compose files for each host in `deploy/docker/`. | [Docker](../user/docker.md) |
 | Ansible playbook | `deploy/ansible/`: installs gateway and proxies with the systemd units, creates the keys on their hosts and exchanges the public keys. Optionally sets up a WireGuard server. | [Ansible](../user/ansible.md) |
 
-The gateway needs one UDP port for the tunnel (QUIC, `bind_port`) plus the exposed ports. The proxy only needs outbound UDP to the gateway; no inbound port is opened in the private network.
+The gateway needs one UDP port for the tunnel (QUIC, `bind_port`) plus the exposed ports. The proxy only needs outbound UDP to the gateway; no inbound port is opened in the private network. If syslog is used, each component also connects to its syslog server; because that connection is not encrypted, the server should be on the same host or in a trusted network.
 
 ## Summary
 
