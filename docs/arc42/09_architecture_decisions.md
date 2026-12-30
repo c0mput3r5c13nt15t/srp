@@ -2,18 +2,18 @@
 
 ## Overview
 
-The project’s architecture is based on a small number of deliberate decisions that focus on ensuring a secure and tansparent service exposure of a private service through the use of the proxy and gateway.
+The project’s architecture is based on a small number of deliberate decisions that focus on ensuring a secure and transparent service exposure of a private service through the use of the proxy and gateway.
 
 ## Decision 1: split gateway and proxy responsibilities
 
 The system is divided into `srp_gateway` and `srp_proxy`.
 
-This separation is neccessary because:
+This separation is necessary because:
 
 - the public relay must be reachable from the internet
 - the private proxy must connect out from the private network
 - responsibilities are easier to reason about when split
-- by separating these two, a 'trust boundary' is established, ensuring that no unneccessary information from the private service or proxy is exposed to the gateway or external client
+- by separating these two, a 'trust boundary' is established, ensuring that no unnecessary information from the private service or proxy is exposed to the gateway or external client
 
 ## Decision 2: use QUIC as the tunnel transport
 
@@ -25,7 +25,7 @@ The relay does not rewrite application traffic or enforce application-specific l
 
 ## Decision 4: keep configuration explicit
 
-The project uses TOML configuration files to define addresses, ports, and protocol behavior. The proxy configures the gateway, so any additional configuration of the gateway is not neccessary. This reduces hidden behavior and keeps the setup understandable.
+The project uses TOML configuration files to define addresses, ports, and protocol behavior. Each proxy tells the gateway what to expose, so the gateway only has to know the public keys of the proxies and, optionally, what each of them may expose. This reduces hidden behavior and keeps the setup understandable.
 
 ## Decision 5: use Rust
 

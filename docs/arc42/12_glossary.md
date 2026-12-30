@@ -74,7 +74,7 @@ User Datagram Protocol, used for datagram-based communication.
 
 ## Tunnel
 
-A secure communication path between a public relay and a private application bridge.
+The encrypted QUIC connection between a proxy and the gateway. It carries the traffic of all clients of this proxy.
 
 ## Public relay
 

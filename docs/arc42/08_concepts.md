@@ -11,7 +11,7 @@
 
 ## 8.2 Transparency
 
-The gateway never changes application traffic and cannot decrypt it. TCP bytes and UDP payloads are forwarded unchanged; TLS between client and application is end-to-end. The only framing is inside the tunnel: an 8-byte client id in front of each UDP datagram, and a 6-byte header on each fragment of a datagram that is too large for one QUIC packet.
+The gateway never changes application traffic: TCP bytes and UDP payloads are forwarded unchanged. TLS between client and application is end-to-end, so the gateway cannot decrypt it. The tunnel itself ends at the gateway: traffic that the application does not encrypt, such as plain HTTP, is readable there and on the way to the client. The only framing is inside the tunnel: an 8-byte client id in front of each UDP datagram, and a 6-byte header on each fragment of a datagram that is too large for one QUIC packet.
 
 The gateway reads traffic in one case only: on ports shared by server name, it parses the TLS `ClientHello`, which every client sends unencrypted, and then forwards it unchanged (chapter 9, decision 12). Ports that belong to one proxy are forwarded unread.
 
@@ -52,7 +52,7 @@ Explicit TOML files, one per component (chapter 9, decision 4). Relative paths i
 | Automatic deployment | `testing/ansible/run.sh` | installs gateway and proxies with the Ansible playbook and real systemd, checks the tunnels on port 80 and on a shared port 443, a WireGuard client, and that a second run changes nothing, in CI |
 | Docker | `testing/compose.yml` | the same topology with the Docker images |
 
-**Coverage:** the unit and in-process tests run 87 % of all lines (`cargo llvm-cov --workspace --ignore-filename-regex e2e_tests`, 22 December 2026, version 1.0.0; the unit test code itself counts too). Not covered are mainly the two `main.rs` files and the log setup; `testing/netns-e2e.sh` runs those with the real binaries.
+**Coverage:** the unit and in-process tests run 92 % of all lines (`cargo llvm-cov --workspace --ignore-filename-regex e2e_tests`, 30 December 2026, version 1.2.0; the unit test code itself counts too). Not covered are mainly the two `main.rs` files and the log setup; `testing/netns-e2e.sh` runs those with the real binaries.
 
 Known bugs are documented as tests marked `#[ignore = "<ID>"]` until they are fixed.
 

@@ -56,6 +56,7 @@ The example configs also contain a `[healthchecks]` section with a placeholder U
 Know these before you rely on SRP (details in [arc42 chapter 11](../arc42/11_technical_risks.md)):
 
 - **Exposed ports are public.** SRP does not authenticate the users of your service. Use the login of the application, and treat it as if it were directly on the internet, or allow access only through a [VPN](wireguard.md).
+- **Only the tunnel is encrypted by SRP.** Traffic that your application does not encrypt, such as plain HTTP, is readable on the gateway and on the way to the client. Use HTTPS, or a [VPN](wireguard.md).
 - **A proxy may expose any port** on the gateway unless you limit it with [`allowed_ports`](configuration.md#gateway) and `allowed_server_names` (SEC-5).
 - **The proxy does not reconnect by itself** (BUG-8). It exits when the tunnel is lost; let systemd or Docker restart it (both guides configure that).
 - **IPv4 only** (TD-6). All addresses in the config files are IPv4 addresses, not host names.
