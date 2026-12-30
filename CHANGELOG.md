@@ -5,6 +5,7 @@ Versions follow [Semantic Versioning](https://semver.org). Gateway and proxy of 
 ## 1.2.0
 
 - One client address can have at most 128 TCP connections open at the same time, so that it cannot use up the gateway's memory. If many clients reach your gateway through one address (load balancer, CDN, rootless Docker), raise the new option [`max_connections_per_client`](docs/user/configuration.md#connections-per-client).
+- Fixed: a proxy that was stopped while connecting could block its own restart for up to 30 s, because the gateway kept its port.
 
 ## 1.1.0
 
