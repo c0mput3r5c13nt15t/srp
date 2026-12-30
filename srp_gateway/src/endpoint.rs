@@ -19,15 +19,13 @@
 //! The QUIC endpoint the proxies connect to.
 
 use ed25519_dalek::{SigningKey, pkcs8::DecodePrivateKey};
-use quinn::{Endpoint, ServerConfig, TransportConfig};
+use quinn::{Endpoint, ServerConfig};
 use rcgen::{CertificateParams, KeyPair};
 use rustls::pki_types::PrivatePkcs8KeyDer;
-use std::{net::SocketAddr, path::Path, sync::Arc, time::Duration};
+use shared::quic;
+use std::{net::SocketAddr, path::Path, sync::Arc};
 
 use crate::GatewayError;
-
-const QUIC_KEEP_ALIVE_INTERVAL_SEC: Duration = Duration::from_secs(10);
-const QUIC_DATAGRAM_BUFFER_BYTES: usize = 1_048_576;
 
 /// Bind the endpoint. The gateway identifies itself with the Ed25519 key in
 /// `private_key`, which the proxies know (SEC-2).
@@ -36,7 +34,7 @@ pub(crate) fn make_gateway_endpoint(
     private_key: &Path,
 ) -> Result<Endpoint, GatewayError> {
     let key = load_key_pair(private_key)?;
-    Endpoint::server(configure_gateway(&key)?, bind_addr).map_err(GatewayError::Bind)
+    Endpoint::server(server_config(&key)?, bind_addr).map_err(GatewayError::Bind)
 }
 
 /// Read the gateway's PKCS#8 PEM Ed25519 private key.
@@ -53,20 +51,14 @@ fn load_key_pair(path: &Path) -> Result<KeyPair, GatewayError> {
     Ok(KeyPair::from_pem(&pem)?)
 }
 
-fn configure_gateway(key: &KeyPair) -> Result<ServerConfig, GatewayError> {
+fn server_config(key: &KeyPair) -> Result<ServerConfig, GatewayError> {
     // The proxies check the key, not the certificate, so a new certificate
     // on every start is fine.
     let cert = CertificateParams::new(vec!["localhost".into()])?.self_signed(key)?;
     let private_key = PrivatePkcs8KeyDer::from(key.serialize_der());
 
-    let mut transport = TransportConfig::default();
-    transport.max_concurrent_uni_streams(0_u8.into());
-    transport.keep_alive_interval(Some(QUIC_KEEP_ALIVE_INTERVAL_SEC));
-    transport.datagram_receive_buffer_size(Some(QUIC_DATAGRAM_BUFFER_BYTES));
-    transport.datagram_send_buffer_size(QUIC_DATAGRAM_BUFFER_BYTES);
+    let mut config = ServerConfig::with_single_cert(vec![cert.into()], private_key.into())?;
+    config.transport_config(Arc::new(quic::transport_config()));
 
-    let mut server_config = ServerConfig::with_single_cert(vec![cert.into()], private_key.into())?;
-    server_config.transport_config(Arc::new(transport));
-
-    Ok(server_config)
+    Ok(config)
 }

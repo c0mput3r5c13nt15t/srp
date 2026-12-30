@@ -9,6 +9,18 @@ rust-version = "1.88"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/c0mput3r5c13nt15t/srp"
 
+# Used by the three product crates. The conventions are in arc42 chapter 8.
+[workspace.lints.clippy]
+map_unwrap_or = "warn"
+print_stderr = "warn"
+print_stdout = "warn"
+redundant_closure_for_method_calls = "warn"
+semicolon_if_nothing_returned = "warn"
+uninlined_format_args = "warn"
+unnecessary_semicolon = "warn"
+unwrap_used = "warn"
+use_self = "warn"
+
 [workspace.dependencies]
 shared = { path = "shared" }
 srp_gateway = { path = "srp_gateway" }

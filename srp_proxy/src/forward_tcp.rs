@@ -20,10 +20,10 @@
 //! becomes a TCP connection to the application.
 
 use anyhow::Result;
-use log::{debug, error, info};
+use log::{debug, info};
 use quinn::{Connection, ConnectionError, RecvStream, SendStream};
 use shared::{
-    tcp_relay,
+    tasks, tcp_relay,
     traffic::{Flow, FlowResult, TunnelMonitor},
 };
 use std::{net::SocketAddr, sync::Arc};
@@ -69,19 +69,11 @@ pub async fn forward_tcp(
             }
 
             // Reap finished streams so the JoinSet does not grow (BUG-15).
-            Some(res) = tasks.join_next(), if !tasks.is_empty() => {
-                if let Err(e) = res {
-                    error!("[tcp] task join error: {e}");
-                }
-            }
+            Some(result) = tasks.join_next() => tasks::log_panic(result),
         }
     };
 
-    while let Some(res) = tasks.join_next().await {
-        if let Err(e) = res {
-            error!("[tcp] task join error: {e}");
-        }
-    }
+    tasks::drain(tasks).await;
 
     result
 }

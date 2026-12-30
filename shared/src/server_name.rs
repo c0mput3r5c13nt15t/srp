@@ -46,13 +46,13 @@ pub struct InvalidServerName(String);
 
 impl ServerName {
     /// Whether every client that asks for `other` is also covered by `self`.
-    pub fn covers(&self, other: &ServerName) -> bool {
+    pub fn covers(&self, other: &Self) -> bool {
         self == other || other.wildcard().is_some_and(|wildcard| *self == wildcard)
     }
 
     /// The wildcard that covers this host name. `None` for wildcards and for
     /// names with a single label.
-    pub fn wildcard(&self) -> Option<ServerName> {
+    pub fn wildcard(&self) -> Option<Self> {
         let (first, parent) = self.0.split_once('.')?;
         (first != "*").then(|| Self(format!("*.{parent}")))
     }

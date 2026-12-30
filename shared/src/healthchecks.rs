@@ -18,15 +18,21 @@
 
 //! Monitoring via healthchecks.io compatible ping URLs.
 
-use crate::config::Healthcheck;
-use log::{debug, warn};
 use std::time::Duration;
+
+use log::{debug, warn};
 use tokio::task::JoinHandle;
 use tokio_util::sync::CancellationToken;
+
+use crate::config::HealthchecksSettings;
+
 const HTTP_TIMEOUT: Duration = Duration::from_secs(10);
 const MAX_ATTEMPTS: u64 = 3;
+
+/// Time between two heartbeats if the config does not set `interval`.
 pub const DEFAULT_INTERVAL: Duration = Duration::from_secs(60);
 
+/// What a ping tells the monitoring server.
 #[derive(Clone, Copy, Debug)]
 pub enum Ping {
     Start,
@@ -35,44 +41,58 @@ pub enum Ping {
     Log,
 }
 
-fn suffix(kind: Ping) -> &'static str {
-    match kind {
-        Ping::Start => "/start",
-        Ping::Success => "",
-        Ping::Fail => "/fail",
-        Ping::Log => "/log",
+impl Ping {
+    /// What the ping URL ends with.
+    fn url_suffix(self) -> &'static str {
+        match self {
+            Self::Start => "/start",
+            Self::Success => "",
+            Self::Fail => "/fail",
+            Self::Log => "/log",
+        }
     }
 }
 
-fn interval(config: &Healthcheck) -> Duration {
+fn interval(config: &HealthchecksSettings) -> Duration {
     config
         .interval
-        .map(Duration::from_secs)
-        .unwrap_or(DEFAULT_INTERVAL)
+        .map_or(DEFAULT_INTERVAL, Duration::from_secs)
 }
 
-pub fn client_build() -> reqwest::Client {
+/// The HTTP client for all pings.
+///
+/// # Panics
+///
+/// If the TLS backend cannot be initialised. That does not depend on
+/// runtime input.
+pub fn build_client() -> reqwest::Client {
     reqwest::Client::builder()
         .timeout(HTTP_TIMEOUT)
         .build()
         .expect("failed to build http client")
 }
 
+/// Send one ping, with `body` as its message. Failed attempts are repeated
+/// and logged. Without `config`, nothing happens.
 pub async fn ping(
     client: &reqwest::Client,
-    config: Option<&Healthcheck>,
+    config: Option<&HealthchecksSettings>,
     kind: Ping,
     body: Option<&str>,
 ) {
     let Some(config) = config else { return };
-    let url = format!("{}{}", config.url, suffix(kind));
+    let url = format!("{}{}", config.url, kind.url_suffix());
 
     for attempt in 1..=MAX_ATTEMPTS {
-        let req = match body {
-            Some(b) => client.post(&url).body(b.to_owned()),
+        let request = match body {
+            Some(body) => client.post(&url).body(body.to_owned()),
             None => client.get(&url),
         };
-        match req.send().await.and_then(|r| r.error_for_status()) {
+        match request
+            .send()
+            .await
+            .and_then(reqwest::Response::error_for_status)
+        {
             Ok(_) => {
                 debug!("healthchecks ping {kind:?} sent");
                 return;
@@ -89,9 +109,11 @@ pub async fn ping(
     }
 }
 
+/// Send a [`Ping::Success`] at the configured interval until `shutdown` is
+/// cancelled. Without `config`, the task ends at once.
 pub fn spawn_heartbeat(
     client: reqwest::Client,
-    config: Option<Healthcheck>,
+    config: Option<HealthchecksSettings>,
     shutdown: CancellationToken,
 ) -> JoinHandle<()> {
     tokio::spawn(async move {
@@ -119,9 +141,11 @@ mod tests {
 
     /// A monitoring server that answers the first request with `first` and
     /// all later ones with 200. Yields the requests it receives.
-    async fn server(first: &'static str) -> (Healthcheck, mpsc::UnboundedReceiver<String>) {
+    async fn server(
+        first: &'static str,
+    ) -> (HealthchecksSettings, mpsc::UnboundedReceiver<String>) {
         let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
-        let config = Healthcheck {
+        let config = HealthchecksSettings {
             url: format!("http://{}/uuid", listener.local_addr().unwrap()),
             interval: Some(1),
         };
@@ -154,7 +178,7 @@ mod tests {
     #[tokio::test]
     async fn failure_ping_contains_the_reason() {
         let (config, mut requests) = server("200 OK").await;
-        ping(&client_build(), Some(&config), Ping::Fail, Some("reason")).await;
+        ping(&build_client(), Some(&config), Ping::Fail, Some("reason")).await;
         let request = requests.recv().await.unwrap();
         assert!(request.starts_with("POST /uuid/fail "), "{request}");
         assert!(request.ends_with("reason"), "{request}");
@@ -163,7 +187,7 @@ mod tests {
     #[tokio::test]
     async fn failed_ping_is_repeated() {
         let (config, mut requests) = server("500 Internal Server Error").await;
-        ping(&client_build(), Some(&config), Ping::Success, None).await;
+        ping(&build_client(), Some(&config), Ping::Success, None).await;
         for _ in 0..2 {
             let request = requests.try_recv().expect("not repeated");
             assert!(request.starts_with("GET /uuid "), "{request}");
@@ -175,7 +199,7 @@ mod tests {
     async fn heartbeat_repeats_until_shutdown() {
         let (config, mut requests) = server("200 OK").await;
         let shutdown = CancellationToken::new();
-        let heartbeat = spawn_heartbeat(client_build(), Some(config), shutdown.clone());
+        let heartbeat = spawn_heartbeat(build_client(), Some(config), shutdown.clone());
         for _ in 0..2 {
             timeout(Duration::from_secs(5), requests.recv())
                 .await

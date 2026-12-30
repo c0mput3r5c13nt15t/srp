@@ -128,42 +128,40 @@ where
     R: AsyncRead + Unpin,
     W: AsyncWrite + Unpin,
 {
-    info!("Starting authentication of proxy");
+    debug!("authenticating a proxy");
 
     let proxy_name = protocol::recv_hello(recv).await?;
-    info!("Proxy identified as {}", proxy_name);
+    info!("proxy identifies itself as {proxy_name}");
 
     let mut nonce = [0u8; NONCE_SIZE];
     rand::rng().fill_bytes(&mut nonce);
     protocol::send_challenge(send, &nonce).await?;
 
     let signature = Signature::from(&protocol::recv_signature(recv).await?);
-    debug!("Received signature {:?}", signature);
+    debug!("received signature {signature:?}");
 
-    /* The proxy must not learn why authentication failed: an unknown name
-     * must look exactly like a known name with a wrong signature, in the
-     * answer and in timing, so names cannot be brute-forced.
-     *
-     * For unknown names the signature is therefore checked against a random,
-     * valid placeholder key, and the result is discarded via
-     * `name_is_known`: an unknown name is never accepted, whatever was sent.
-     *
-     * `verify_strict` rejects weak (small-order) keys and signature points.
-     * Plain `verify` accepts forged signatures for such keys (SEC-1).
-     */
+    // The proxy must not learn why authentication failed: an unknown name
+    // must look exactly like a known name with a wrong signature, in the
+    // answer and in timing, so names cannot be brute-forced.
+    //
+    // For unknown names the signature is therefore checked against a random,
+    // valid placeholder key, and the result is discarded via
+    // `name_is_known`: an unknown name is never accepted, whatever was sent.
+    //
+    // `verify_strict` rejects weak (small-order) keys and signature points.
+    // Plain `verify` accepts forged signatures for such keys (SEC-1).
     let (verifying_key, name_is_known) = keys.get(&proxy_name);
     let message = protocol::auth_message(&nonce, binding);
     let signature_is_valid = verifying_key.verify_strict(&message, &signature).is_ok();
 
     let response = if name_is_known & signature_is_valid {
-        info!("Proxy {proxy_name} authenticated successfully");
         GatewayResponse::success()
     } else {
         GatewayResponse::error("Failed to Authenticate Proxy")
     };
 
     protocol::send_message(send, &response).await?;
-    info!("Sent response to proxy");
+    debug!("sent response to proxy");
 
     if response.success {
         Ok(proxy_name)

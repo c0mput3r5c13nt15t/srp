@@ -35,7 +35,7 @@
 //!    - proxy → gateway: [`send_message`]: a JSON [`ProxyConfigRequest`], then end of stream
 //!    - gateway → proxy: [`send_message`]: a JSON [`GatewayResponse`], then end of stream
 
-use std::net::Ipv4Addr;
+use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 
 use serde::{Deserialize, Serialize, de::DeserializeOwned};
 use thiserror::Error;
@@ -46,16 +46,18 @@ use crate::server_name::ServerName;
 /// Length of the random challenge the gateway sends to the proxy.
 pub const NONCE_SIZE: usize = 32;
 
+pub type Nonce = [u8; NONCE_SIZE];
+
 /// Length of an Ed25519 signature.
 pub const SIGNATURE_SIZE: usize = 64;
+
+pub type SignatureBytes = [u8; SIGNATURE_SIZE];
 
 /// Allowed length of a proxy name in bytes.
 pub const PROXY_NAME_LEN: std::ops::RangeInclusive<usize> = 1..=128;
 
 /// Upper bound for a JSON control message.
 pub const MAX_MESSAGE_SIZE: usize = 64 * 1024;
-
-pub type Nonce = [u8; NONCE_SIZE];
 
 /// Length of the channel binding value, see [`auth_message`].
 pub const CHANNEL_BINDING_SIZE: usize = 32;
@@ -68,8 +70,7 @@ pub type ChannelBinding = [u8; CHANNEL_BINDING_SIZE];
 /// The message the proxy signs to authenticate.
 ///
 /// It contains the gateway's nonce and a *channel binding*: a value both
-/// sides derive from their TLS session (`Connection::export_keying_material`
-/// with [`CHANNEL_BINDING_LABEL`]). A man in the middle has two different TLS
+/// sides derive from their TLS session (see [`crate::quic::channel_binding`]). A man in the middle has two different TLS
 /// sessions, so a signature it relays from the proxy is invalid at the real
 /// gateway (SEC-2). The context string keeps the signature from being valid
 /// in any other protocol.
@@ -77,7 +78,6 @@ pub fn auth_message(nonce: &Nonce, binding: &ChannelBinding) -> Vec<u8> {
     const CONTEXT: &[u8] = b"srp proxy authentication v1\0";
     [CONTEXT, nonce, binding].concat()
 }
-pub type SignatureBytes = [u8; SIGNATURE_SIZE];
 
 /// Transport protocol of the exposed service.
 #[derive(Serialize, Deserialize, PartialEq, Eq, Clone, Copy, Debug)]
@@ -109,6 +109,13 @@ pub struct ProxyConfigRequest {
     /// port, so the gateway has to be updated first.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub server_names: Vec<ServerName>,
+}
+
+impl ProxyConfigRequest {
+    /// The address the gateway should open.
+    pub fn expose_socket(&self) -> SocketAddr {
+        SocketAddr::new(IpAddr::V4(self.expose_addr), self.expose_port)
+    }
 }
 
 /// The gateway's answer to an authentication attempt or a config request.
@@ -151,6 +158,9 @@ impl GatewayResponse {
 pub enum ProtocolError {
     #[error("control stream I/O failed")]
     Io(#[from] std::io::Error),
+
+    #[error("cannot derive the TLS channel binding")]
+    ChannelBinding,
 
     #[error("invalid proxy name length {0} (allowed: {min}..={max} bytes)", min = PROXY_NAME_LEN.start(), max = PROXY_NAME_LEN.end())]
     InvalidNameLength(usize),
