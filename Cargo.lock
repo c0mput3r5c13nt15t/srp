@@ -424,10 +424,13 @@ dependencies = [
  "anyhow",
  "ed25519-dalek",
  "quinn",
+ "rcgen",
+ "rustls",
  "shared",
  "srp_gateway",
  "srp_proxy",
  "tokio",
+ "tokio-rustls",
  "tokio-util",
 ]
 

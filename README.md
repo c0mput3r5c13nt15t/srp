@@ -11,7 +11,8 @@ Client ──TCP/UDP──▶ Gateway ◀══QUIC tunnel══▶ Proxy ──
 ```
 
 - **Any TCP or UDP service**: from a web server to a game server.
-- **Transparent gateway**: it forwards bytes without reading or changing them. TLS ends at your application, not at the relay.
+- **Transparent gateway**: it forwards bytes without changing them. TLS ends at your application, not at the relay.
+- **Several HTTPS services on port 443**: the gateway can pick the proxy by the [server name](docs/user/sni-routing.md) (SNI), without decrypting anything.
 - **Works behind NAT**: the proxy connects *out* to the gateway; no port forwarding on your router.
 - **Authenticated tunnels**: gateway and proxies verify each other with Ed25519 keys; the tunnel is a QUIC (TLS 1.3) connection.
 - **Small and simple**: two static-config binaries, one TOML file each. Runs as a systemd service or in Docker.
@@ -37,7 +38,7 @@ The documentation is also published as a website: **<https://c0mput3r5c13nt15t.g
 
 | | |
 |---|---|
-| [User guide](docs/user/README.md) | Installation, [configuration](docs/user/configuration.md), [keys](docs/user/authentication.md), [systemd](docs/user/systemd.md), [Docker](docs/user/docker.md), [Ansible](docs/user/ansible.md) |
+| [User guide](docs/user/README.md) | Installation, [configuration](docs/user/configuration.md), [several HTTPS services on one port](docs/user/sni-routing.md), [keys](docs/user/authentication.md), [systemd](docs/user/systemd.md), [Docker](docs/user/docker.md), [Ansible](docs/user/ansible.md) |
 | [Architecture (arc42)](docs/arc42/01_introduction_and_goals.md) | Goals, building blocks, runtime flows, decisions, [known risks](docs/arc42/11_technical_risks.md) |
 | [Contributing](CONTRIBUTING.md) | Development setup, tests, branch and commit conventions |
 

@@ -53,4 +53,6 @@ The system should remain easy to understand and extend as the project grows. Thi
 | Q-19 | Operability | An administrator runs the Ansible playbook on fresh hosts → a working tunnel without manual steps; a second run changes nothing | `testing/ansible/run.sh` (CI) |
 | Q-20 | Performance | One client downloads or uploads through the tunnel on a 4-core server → at least 1 Gbit/s, less than 1 ms added to a round trip | [`testing/benchmark.py`](../benchmark.md) (by hand) |
 | Q-21 | Security | Forged source addresses fill the UDP client table, or the proxy runs out of file descriptors → new clients are still served | Unit test `flood_of_addresses_does_not_lock_out_new_clients`; `testing/netns-e2e.sh` |
-
+| Q-22 | Transparency | Two HTTPS services with their own certificates share one port → each client reaches the service it asks for, with TLS end-to-end | e2e `clients_reach_the_application_they_ask_for`; `testing/netns-e2e.sh` |
+| Q-23 | Reliability | On a shared port, clients stay silent or another proxy disconnects → the other services keep working | e2e `silent_clients_do_not_block_others`, `a_proxy_that_leaves_does_not_affect_the_others` |
+| Q-24 | Security | A proxy asks for a server name outside its `allowed_server_names`, or for the whole port → rejected with a reason | e2e `a_proxy_may_only_use_its_allowed_server_names` |

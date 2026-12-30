@@ -5,19 +5,21 @@
 #
 # End-to-end test of the real binaries across separate network namespaces.
 # It uses the same addresses and config files as testing/compose.yml
-# (gateway.toml, proxy.toml, proxy-udp.toml), but needs no Docker and no
+# (gateway.toml, proxy.toml, proxy-udp.toml), plus two proxies that share a
+# port (proxy-tls-app.toml, proxy-tls-www.toml). It needs no Docker and no
 # root (unprivileged user namespaces; in CI it runs under sudo):
 #
 #   client, gateway ── 172.25.0.0/24 ── proxies ── 172.26.0.0/24 ── applications
 #   (this namespace)    "internet"      (ns 2)     "home"           (ns 3)
-#   172.25.0.2                          .25.0.3    .26.0.3           .26.0.4 (HTTP :80)
+#   172.25.0.2                          .25.0.3    .26.0.3           .26.0.4 (HTTP :80, HTTPS :8443, :8444)
 #                                                                    .26.0.5 (UDP echo :5353)
 #
-# Checks TCP (HTTP via the tunnel) and UDP (echo via the tunnel), and that
-# gateway and UDP proxy survive running out of file descriptors.
+# Checks TCP (HTTP via the tunnel), UDP (echo via the tunnel) and SNI routing
+# (two HTTPS applications on one port), and that gateway and UDP proxy survive
+# running out of file descriptors.
 #
 # Usage: testing/netns-e2e.sh [BIN_DIR]    (default: target/debug)
-# Needs: unshare, nsenter, prlimit (util-linux), ip (iproute2), python3.
+# Needs: unshare, nsenter, prlimit (util-linux), ip (iproute2), python3, curl, openssl.
 
 set -euo pipefail
 
@@ -101,6 +103,20 @@ PIDS+=($!)
 exec_in_ns "$APP_NS" python3 "$REPO/testing/udp_echo.py" 172.26.0.5 5353 > "$WORK/app-udp.log" 2>&1 &
 PIDS+=($!)
 
+step "starting HTTPS applications (app.example.com on 172.26.0.4:8443, www.example.com on :8444)"
+for service in app:8443 www:8444; do
+    name=${service%:*}
+    openssl req -x509 -newkey ed25519 -nodes -days 1 -subj "/CN=$name.example.com" \
+        -addext "subjectAltName=DNS:$name.example.com" \
+        -keyout "$WORK/$name.key" -out "$WORK/$name.crt" 2> /dev/null
+    mkdir "$WORK/tls-$name"
+    echo "hello from $name" > "$WORK/tls-$name/index.html"
+    (cd "$WORK/tls-$name" && exec_in_ns "$APP_NS" openssl s_server -quiet -WWW \
+        -accept "172.26.0.4:${service#*:}" -cert "$WORK/$name.crt" -key "$WORK/$name.key") \
+        > "$WORK/app-$name.log" 2>&1 &
+    PIDS+=($!)
+done
+
 # ---------------------------------------------------- gateway and proxies
 # The configs use paths relative to the repository root, like the Docker
 # images (WORKDIR /app).
@@ -115,8 +131,8 @@ for _ in {1..100}; do
     sleep 0.1
 done
 
-step "starting proxies in their own namespace (testing/proxy.toml, testing/proxy-udp.toml)"
-for config in proxy proxy-udp; do
+step "starting proxies in their own namespace (testing/proxy*.toml)"
+for config in proxy proxy-tls-app proxy-tls-www proxy-udp; do
     exec_in_ns "$PROXY_NS" "$BIN_DIR/srp_proxy" -c "testing/$config.toml" -d > "$WORK/$config.log" 2>&1 &
     PROXY=$! # in the end: the UDP proxy
     PIDS+=("$PROXY")
@@ -156,6 +172,21 @@ while True:
 assert data == b"ping through the tunnel", f"UDP: unexpected answer {data!r}"
 print("    ok")
 EOF
+
+step "SNI: two HTTPS applications share 172.25.0.2:8443"
+for name in app www; do
+    # Each certificate is only valid for its own application.
+    answer=$(curl --silent --show-error --fail --max-time 5 --retry 15 --retry-delay 1 --retry-all-errors \
+        --noproxy '*' --cacert "$WORK/$name.crt" --resolve "$name.example.com:8443:172.25.0.2" \
+        "https://$name.example.com:8443/index.html")
+    [[ $answer == "hello from $name" ]] || { echo "SNI: unexpected answer '$answer'" >&2; exit 1; }
+done
+if curl --silent --insecure --max-time 5 --noproxy '*' --resolve "other.example.com:8443:172.25.0.2" \
+    https://other.example.com:8443/; then
+    echo "SNI: a client with an unknown server name was accepted" >&2
+    exit 1
+fi
+echo "    ok"
 
 step "file descriptors: the gateway neither spins nor stays broken (BUG-19)"
 prlimit --pid "$GATEWAY" --nofile=40:40

@@ -5,13 +5,15 @@
 - **Proxy authentication** is a challenge-response with Ed25519 keys. Each proxy has its own key pair. The gateway only knows the public keys (`[gateway.pubkeys]`), which it loads once at startup.
 - The proxy signs `context ‖ nonce ‖ channel binding`. The channel binding is derived from the TLS session of the QUIC connection (TLS exporter), so a signature cannot be relayed into another session (chapter 9, decision 7).
 - **No information leaks:** a proxy that fails to authenticate only learns *that* it failed. Unknown names and wrong signatures get the same answer and take the same time (a random placeholder key is verified for unknown names). Signatures are checked with `verify_strict`, which rejects weak keys.
-- **Authorization:** the gateway config can limit the ports each proxy may expose (`[gateway.allowed_ports]`). A name without a public key in that table is a startup error, so a typo cannot silently remove a limit.
-- **Limits against abuse:** the handshake must finish within 10 s, and at most 256 connections may be in the handshake at once. UDP client state is limited to 4,096 clients per tunnel with a 120 s idle timeout. Control messages are limited to 64 KiB.
+- **Authorization:** the gateway config can limit the ports each proxy may expose (`[gateway.allowed_ports]`) and the server names it may use on shared ports (`[gateway.allowed_server_names]`). A proxy limited to certain names cannot expose a whole port. A proxy without a public key in one of these tables is a startup error, so a typo cannot silently remove a limit.
+- **Limits against abuse:** the handshake must finish within 10 s, and at most 256 connections may be in the handshake at once. UDP client state is limited to 4,096 clients per tunnel with a 120 s idle timeout. Control messages are limited to 64 KiB. On a shared port, a client must send its `ClientHello` (at most 16 KiB) within 10 s, and at most 1,024 clients per port may be in this phase.
 - **Gateway authentication:** the gateway has its own Ed25519 key pair (`private_key`). The proxy knows the public key (`gateway_pubkey`) and refuses every other gateway during the TLS handshake, before it sends its name (chapter 9, decision 10).
 
 ## 8.2 Transparency
 
-The gateway never looks into application traffic. TCP bytes and UDP payloads are forwarded unchanged; TLS between client and application is end-to-end. The only framing is the 8-byte client id in front of each UDP datagram inside the tunnel.
+The gateway never changes application traffic and cannot decrypt it. TCP bytes and UDP payloads are forwarded unchanged; TLS between client and application is end-to-end. The only framing is the 8-byte client id in front of each UDP datagram inside the tunnel.
+
+The gateway reads traffic in one case only: on ports shared by server name, it parses the TLS `ClientHello`, which every client sends unencrypted, and then forwards it unchanged (chapter 9, decision 12). Ports that belong to one proxy are forwarded unread.
 
 ## 8.3 Error handling
 
@@ -38,10 +40,10 @@ Explicit TOML files, one per component (chapter 9, decision 4). Relative paths i
 
 | Level | Where | What |
 |---|---|---|
-| Unit tests | next to the code | protocol codec (over in-memory pipes), authentication incl. attack scenarios, config files, UDP client table, CLI |
-| In-process end-to-end | `e2e_tests/` | gateway, proxy and echo application on 127.0.0.1: TCP, UDP, rejections, timeouts, shutdown, limits |
+| Unit tests | next to the code | protocol codec (over in-memory pipes), authentication incl. attack scenarios, permissions, server names, `ClientHello` parsing (with messages of a real TLS client), config files, UDP client table, CLI |
+| In-process end-to-end | `e2e_tests/` | gateway, proxy and echo application on 127.0.0.1: TCP, UDP, SNI routing with real TLS connections, rejections, timeouts, shutdown, limits |
 | Real binaries across networks | `testing/netns-e2e.sh` | three network namespaces with the Docker configs, in CI |
-| Automatic deployment | `testing/ansible/run.sh` | installs gateway and proxy with the Ansible playbook and real systemd, checks the tunnel on port 80 and that a second run changes nothing, in CI |
+| Automatic deployment | `testing/ansible/run.sh` | installs gateway and proxies with the Ansible playbook and real systemd, checks the tunnels on port 80 and on a shared port 443, and that a second run changes nothing, in CI |
 | Docker | `testing/compose.yml` | the same topology with the Docker images |
 
 **Coverage:** the unit and in-process tests run 87 % of all lines (`cargo llvm-cov --workspace --ignore-filename-regex e2e_tests`, 22 December 2026, version 1.0.0; the unit test code itself counts too). Not covered are mainly the two `main.rs` files and the log setup; `testing/netns-e2e.sh` runs those with the real binaries.
