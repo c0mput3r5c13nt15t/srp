@@ -1706,6 +1706,7 @@ name = "srp_gateway"
 version = "1.2.0"
 dependencies = [
  "anyhow",
+ "bytes",
  "ed25519-dalek",
  "log",
  "quinn",

@@ -23,6 +23,7 @@
 use std::{collections::HashMap, net::SocketAddr, sync::Arc, time::Duration};
 
 use anyhow::Result;
+use bytes::Bytes;
 use log::{debug, info, warn};
 use quinn::{Connection, ConnectionError, SendDatagramError};
 use shared::{
@@ -46,95 +47,124 @@ pub async fn forward_udp(
     shutdown: CancellationToken,
 ) -> Result<()> {
     let mut buf = vec![0u8; UDP_BUFFER_SIZE_BYTES];
-    let mut clients = Clients::new(MAX_CLIENTS, Arc::clone(monitor));
     let mut sweep = tokio::time::interval(CLIENT_SWEEP_INTERVAL);
-    let mut sender = fragmentation::Sender::default();
-    let mut receiver = fragmentation::Receiver::default();
+    let mut forwarder = Forwarder {
+        connection,
+        socket,
+        clients: Clients::new(MAX_CLIENTS, Arc::clone(monitor)),
+        sender: fragmentation::Sender::default(),
+        receiver: fragmentation::Receiver::default(),
+    };
 
     info!(
         "[udp] larger datagrams are sent in fragments; QUIC datagram size at the start: {:?}",
-        connection.max_datagram_size()
+        forwarder.connection.max_datagram_size()
     );
 
     loop {
         tokio::select! {
             _ = shutdown.cancelled() => {
                 info!("[udp] shutdown received");
-                connection.close(0u32.into(), b"shutdown".as_ref());
+                forwarder.connection.close(0u32.into(), b"shutdown".as_ref());
                 break;
             }
 
-            _ = connection.closed() => {
+            _ = forwarder.connection.closed() => {
                 info!("[udp] tunnel closed by proxy");
                 break;
             }
 
             _ = sweep.tick() => {
-                let removed = clients.remove_idle(Instant::now(), CLIENT_IDLE_TIMEOUT);
+                let removed = forwarder.clients.remove_idle(Instant::now(), CLIENT_IDLE_TIMEOUT);
                 if removed > 0 {
                     debug!("[udp] forgot {removed} idle clients");
                 }
             }
 
-            // Client -> tunnel
-            recv = socket.recv_from(&mut buf) => {
-                let (len, addr) = match recv {
-                    Ok(v) => v,
-                    Err(e) => {
-                        debug!("[udp] recv error: {e}");
-                        tokio::time::sleep(RECV_RETRY_DELAY).await;
-                        continue;
-                    }
-                };
-                let Some((id, client)) = clients.by_addr(addr, Instant::now()) else {
-                    continue;
-                };
-                match sender.send(&connection, datagram::encode(id, &buf[..len])) {
-                    Ok(()) => client.flow.count_in(len),
-                    Err(SendDatagramError::ConnectionLost(_)) => break,
-                    Err(e) => debug!("[udp] cannot forward datagram from {addr}: {e}"),
-                }
-            }
-
-            // Tunnel -> client
-            received = connection.read_datagram() => {
-                let data = match received {
-                    Ok(d) => d,
-                    Err(ConnectionError::LocallyClosed) => break,
-                    Err(e) => {
-                        info!("[udp] tunnel lost: {e}");
+            received = forwarder.socket.recv_from(&mut buf) => match received {
+                Ok((len, addr)) => {
+                    if forwarder.client_to_tunnel(addr, &buf[..len]).is_err() {
                         break;
                     }
-                };
-                // BUG-6: a malformed datagram is dropped, it does not end the tunnel.
-                let message = match receiver.receive(data) {
-                    Ok(Some(message)) => message,
-                    Ok(None) => continue, // more fragments to come
-                    Err(e) => {
-                        warn!("[udp] dropping malformed fragment from proxy: {e}");
-                        continue;
-                    }
-                };
-                let (id, payload) = match datagram::decode(&message) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        warn!("[udp] dropping malformed datagram from proxy: {e}");
-                        continue;
-                    }
-                };
-                let Some(client) = clients.by_id(id, Instant::now()) else {
-                    debug!("[udp] dropping datagram for unknown or expired client {id}");
-                    continue;
-                };
-                match socket.send_to(payload, client.addr).await {
-                    Ok(_) => client.flow.count_out(payload.len()),
-                    Err(e) => debug!("[udp] send to client {} failed: {e}", client.addr),
                 }
-            }
+                Err(e) => {
+                    debug!("[udp] recv error: {e}");
+                    tokio::time::sleep(RECV_RETRY_DELAY).await;
+                }
+            },
+
+            received = forwarder.connection.read_datagram() => match received {
+                Ok(data) => forwarder.tunnel_to_client(data).await,
+                Err(ConnectionError::LocallyClosed) => break,
+                Err(e) => {
+                    info!("[udp] tunnel lost: {e}");
+                    break;
+                }
+            },
         }
     }
 
     Ok(())
+}
+
+/// Passes single datagrams on between the clients and the tunnel.
+struct Forwarder {
+    connection: Connection,
+    socket: UdpSocket,
+    clients: Clients,
+    sender: fragmentation::Sender,
+    receiver: fragmentation::Receiver,
+}
+
+impl Forwarder {
+    /// Send a client's datagram into the tunnel. Fails only if the tunnel
+    /// is lost.
+    fn client_to_tunnel(
+        &mut self,
+        addr: SocketAddr,
+        payload: &[u8],
+    ) -> Result<(), ConnectionError> {
+        let Some((id, client)) = self.clients.by_addr(addr, Instant::now()) else {
+            return Ok(());
+        };
+        match self
+            .sender
+            .send(&self.connection, datagram::encode(id, payload))
+        {
+            Ok(()) => client.flow.count_in(payload.len()),
+            Err(SendDatagramError::ConnectionLost(reason)) => return Err(reason),
+            Err(e) => debug!("[udp] cannot forward datagram from {addr}: {e}"),
+        }
+        Ok(())
+    }
+
+    /// Send an answer from the tunnel to its client. A malformed datagram is
+    /// dropped, it does not end the tunnel (BUG-6).
+    async fn tunnel_to_client(&mut self, data: Bytes) {
+        let message = match self.receiver.receive(data) {
+            Ok(Some(message)) => message,
+            Ok(None) => return, // more fragments to come
+            Err(e) => {
+                warn!("[udp] dropping malformed fragment from proxy: {e}");
+                return;
+            }
+        };
+        let (id, payload) = match datagram::decode(&message) {
+            Ok(decoded) => decoded,
+            Err(e) => {
+                warn!("[udp] dropping malformed datagram from proxy: {e}");
+                return;
+            }
+        };
+        let Some(client) = self.clients.by_id(id, Instant::now()) else {
+            debug!("[udp] dropping datagram for unknown or expired client {id}");
+            return;
+        };
+        match self.socket.send_to(payload, client.addr).await {
+            Ok(_) => client.flow.count_out(payload.len()),
+            Err(e) => debug!("[udp] send to client {} failed: {e}", client.addr),
+        }
+    }
 }
 
 /// Maps client addresses to tunnel client ids and back. Ids are never reused.

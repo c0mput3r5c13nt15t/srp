@@ -53,93 +53,38 @@ pub async fn forward_udp(
     monitor: &Arc<TunnelMonitor>,
     shutdown: CancellationToken,
 ) -> Result<()> {
-    let mut clients: ClientTable<AppSocket> = ClientTable::new(MAX_CLIENTS);
-    let (response_tx, mut response_rx) = mpsc::channel::<(ClientId, Bytes)>(RESPONSE_QUEUE);
+    let (responses, mut waiting_responses) = mpsc::channel(RESPONSE_QUEUE);
     let mut sweep = tokio::time::interval(CLIENT_SWEEP_INTERVAL);
-    let mut sender = fragmentation::Sender::default();
-    let mut receiver = fragmentation::Receiver::default();
+    let mut forwarder = Forwarder {
+        connection,
+        app_addr,
+        monitor,
+        clients: ClientTable::new(MAX_CLIENTS),
+        responses,
+        sender: fragmentation::Sender::default(),
+        receiver: fragmentation::Receiver::default(),
+    };
 
     loop {
         tokio::select! {
             _ = shutdown.cancelled() => {
                 info!("[udp] shutdown received, closing tunnel");
-                connection.close(0u32.into(), b"shutdown");
+                forwarder.connection.close(0u32.into(), b"shutdown");
                 return Ok(());
             }
 
-            reason = connection.closed() => {
-                return tunnel_closed(reason);
-            }
+            reason = forwarder.connection.closed() => return tunnel_closed(reason),
 
-            _ = sweep.tick() => {
-                let mut removed = clients.remove_idle(Instant::now(), CLIENT_IDLE_TIMEOUT);
-                for client in &mut removed {
-                    client.flow.set_result(FlowResult::Idle);
-                }
-                if !removed.is_empty() {
-                    debug!("[udp] closed {} idle application sockets", removed.len());
-                }
-            }
+            _ = sweep.tick() => forwarder.remove_idle_clients(),
 
-            // Tunnel -> application
-            received = connection.read_datagram() => {
-                let data = match received {
-                    Ok(data) => data,
-                    Err(reason) => return tunnel_closed(reason),
-                };
-                // BUG-6: a malformed datagram is dropped, it does not end the tunnel.
-                let message = match receiver.receive(data) {
-                    Ok(Some(message)) => message,
-                    Ok(None) => continue, // more fragments to come
-                    Err(e) => {
-                        warn!("[udp] dropping malformed fragment from gateway: {e}");
-                        continue;
-                    }
-                };
-                let (id, payload) = match datagram::decode(&message) {
-                    Ok(v) => v,
-                    Err(e) => {
-                        warn!("[udp] dropping malformed datagram from gateway: {e}");
-                        continue;
-                    }
-                };
+            received = forwarder.connection.read_datagram() => match received {
+                Ok(data) => forwarder.tunnel_to_app(data).await,
+                Err(reason) => return tunnel_closed(reason),
+            },
 
-                if clients.get(id, Instant::now()).is_none() {
-                    match open_app_socket(id, app_addr, &response_tx, &mut clients, monitor).await {
-                        Ok(socket) => {
-                            info!("[udp] new client {id}");
-                            if let Some(mut oldest) = clients.insert(id, socket, Instant::now()) {
-                                oldest.flow.set_result(FlowResult::Displaced);
-                            }
-                        }
-                        Err(e) => {
-                            warn!("[udp] cannot open socket to application {app_addr}: {e}");
-                            continue;
-                        }
-                    }
-                }
-                let Some(client) = clients.get(id, Instant::now()) else {
-                    continue;
-                };
-                match client.socket.send(payload).await {
-                    Ok(_) => client.flow.count_in(payload.len()),
-                    Err(e) => debug!("[udp] send to application for client {id} failed: {e}"),
-                }
-            }
-
-            // Application -> tunnel
-            Some((id, msg)) = response_rx.recv() => {
-                // An answer counts as activity of the client.
-                let client = clients.get(id, Instant::now());
-                let payload_len = msg.len() - datagram::HEADER_SIZE;
-                match sender.send(&connection, msg) {
-                    Ok(()) => {
-                        if let Some(client) = client {
-                            client.flow.count_out(payload_len);
-                        }
-                    }
-                    Err(SendDatagramError::ConnectionLost(reason)) => return tunnel_closed(reason),
-                    Err(e) => debug!("[udp] cannot forward answer for client {id}: {e}"),
+            Some((id, message)) = waiting_responses.recv() => {
+                if let Err(reason) = forwarder.app_to_tunnel(id, message) {
+                    return tunnel_closed(reason);
                 }
             }
         }
@@ -153,29 +98,114 @@ fn tunnel_closed(reason: ConnectionError) -> Result<()> {
     }
 }
 
-/// Open the socket towards the application for a new client.
-///
-/// The process may run out of file descriptors long before the table is full
-/// (the usual limit is 1024). Then the client that has been silent the
-/// longest makes room, as it does when the table is full (SEC-6).
-async fn open_app_socket(
-    id: ClientId,
+/// Passes single datagrams on between the tunnel and the application.
+struct Forwarder<'a> {
+    connection: Connection,
     app_addr: SocketAddr,
-    responses: &mpsc::Sender<(ClientId, Bytes)>,
-    clients: &mut ClientTable<AppSocket>,
-    monitor: &Arc<TunnelMonitor>,
-) -> std::io::Result<AppSocket> {
-    let error = match AppSocket::connect(id, app_addr, responses.clone(), monitor).await {
-        Ok(socket) => return Ok(socket),
-        Err(e) => e,
-    };
-    let Some(mut oldest) = clients.remove_oldest() else {
-        return Err(error);
-    };
-    debug!("[udp] {error}; closing the application socket that was silent for longest");
-    oldest.flow.set_result(FlowResult::Displaced);
-    oldest.close().await;
-    AppSocket::connect(id, app_addr, responses.clone(), monitor).await
+    monitor: &'a Arc<TunnelMonitor>,
+    clients: ClientTable<AppSocket>,
+    /// Where the clients' sockets put the application's answers.
+    responses: mpsc::Sender<(ClientId, Bytes)>,
+    sender: fragmentation::Sender,
+    receiver: fragmentation::Receiver,
+}
+
+impl Forwarder<'_> {
+    /// Send a datagram from the tunnel to the application. A malformed one is
+    /// dropped, it does not end the tunnel (BUG-6).
+    async fn tunnel_to_app(&mut self, data: Bytes) {
+        let message = match self.receiver.receive(data) {
+            Ok(Some(message)) => message,
+            Ok(None) => return, // more fragments to come
+            Err(e) => {
+                warn!("[udp] dropping malformed fragment from gateway: {e}");
+                return;
+            }
+        };
+        let (id, payload) = match datagram::decode(&message) {
+            Ok(decoded) => decoded,
+            Err(e) => {
+                warn!("[udp] dropping malformed datagram from gateway: {e}");
+                return;
+            }
+        };
+        if self.clients.get(id, Instant::now()).is_none()
+            && let Err(e) = self.add_client(id).await
+        {
+            let app_addr = self.app_addr;
+            warn!("[udp] cannot open socket to application {app_addr}: {e}");
+            return;
+        }
+        let Some(client) = self.clients.get(id, Instant::now()) else {
+            return;
+        };
+        match client.socket.send(payload).await {
+            Ok(_) => client.flow.count_in(payload.len()),
+            Err(e) => debug!("[udp] send to application for client {id} failed: {e}"),
+        }
+    }
+
+    /// Send an answer of the application, already encoded as `message`, into
+    /// the tunnel. Fails only if the tunnel is lost.
+    fn app_to_tunnel(&mut self, id: ClientId, message: Bytes) -> Result<(), ConnectionError> {
+        // An answer counts as activity of the client.
+        let client = self.clients.get(id, Instant::now());
+        let payload_len = message.len() - datagram::HEADER_SIZE;
+        match self.sender.send(&self.connection, message) {
+            Ok(()) => {
+                if let Some(client) = client {
+                    client.flow.count_out(payload_len);
+                }
+            }
+            Err(SendDatagramError::ConnectionLost(reason)) => return Err(reason),
+            Err(e) => debug!("[udp] cannot forward answer for client {id}: {e}"),
+        }
+        Ok(())
+    }
+
+    async fn add_client(&mut self, id: ClientId) -> std::io::Result<()> {
+        let socket = self.open_app_socket(id).await?;
+        info!("[udp] new client {id}");
+        if let Some(mut oldest) = self.clients.insert(id, socket, Instant::now()) {
+            oldest.flow.set_result(FlowResult::Displaced);
+        }
+        Ok(())
+    }
+
+    /// Open the socket towards the application for a new client.
+    ///
+    /// The process may run out of file descriptors long before the table is
+    /// full (the usual limit is 1024). Then the client that has been silent
+    /// the longest makes room, as it does when the table is full (SEC-6).
+    async fn open_app_socket(&mut self, id: ClientId) -> std::io::Result<AppSocket> {
+        let error = match self.connect_app_socket(id).await {
+            Ok(socket) => return Ok(socket),
+            Err(e) => e,
+        };
+        let Some(mut oldest) = self.clients.remove_oldest() else {
+            return Err(error);
+        };
+        debug!("[udp] {error}; closing the application socket that was silent for longest");
+        oldest.flow.set_result(FlowResult::Displaced);
+        oldest.close().await;
+        self.connect_app_socket(id).await
+    }
+
+    async fn connect_app_socket(&self, id: ClientId) -> std::io::Result<AppSocket> {
+        AppSocket::connect(id, self.app_addr, self.responses.clone(), self.monitor).await
+    }
+
+    fn remove_idle_clients(&mut self) {
+        let mut removed = self
+            .clients
+            .remove_idle(Instant::now(), CLIENT_IDLE_TIMEOUT);
+        for client in &mut removed {
+            client.flow.set_result(FlowResult::Idle);
+        }
+        if !removed.is_empty() {
+            debug!("[udp] closed {} idle application sockets", removed.len());
+        }
+    }
 }
 
 /// The socket towards the application for one client, plus the task that
