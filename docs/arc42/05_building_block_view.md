@@ -30,7 +30,7 @@ flowchart LR
 | Interface | Between | Defined in |
 |---|---|---|
 | Control protocol (authentication, config request) | proxy ↔ gateway | `shared::protocol` |
-| UDP framing `[client id \| payload]` | proxy ↔ gateway | `shared::datagram` |
+| UDP framing `[client id \| payload]`, in fragments if it is too large for a QUIC packet | proxy ↔ gateway | `shared::datagram`, `shared::fragmentation` |
 | TCP forwarding: one bidirectional QUIC stream per client connection, starting with one opening byte | proxy ↔ gateway | `shared::tcp_relay` |
 | Config files (TOML) | operator → both | `shared::config`, examples in `examples/` |
 | Healthchecks pings (HTTP) | both → monitoring | `shared::healthchecks` |
@@ -75,6 +75,7 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 | `quic` | Transport settings of the tunnel and the channel binding of its TLS session, the same on both ends. |
 | `server_name` | `ServerName`: a validated host name or wildcard, and which names it covers. |
 | `datagram` | `encode`/`decode` of the UDP framing; limits for UDP client state. |
+| `fragmentation` | Splits UDP messages that do not fit into one QUIC packet, and puts them together again, with limited memory. |
 | `client_table` | The UDP clients of a tunnel: forgets idle ones and, when full, the one silent for longest. |
 | `tcp_relay` | Forwards one TCP connection over one QUIC stream, used by both sides: opening byte, half-close, resets. `RelayError`. |
 | `tasks` | Waits for child tasks in a `JoinSet` and logs those that panicked. |

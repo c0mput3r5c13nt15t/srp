@@ -53,6 +53,7 @@ The project is designed for users who want to:
 - configuration-driven deployment
 - transparent forwarding of traffic
 - reporting forwarded traffic (addresses, sizes, times) to a syslog server
+- carrying a WireGuard VPN whose server runs next to the proxy (chapter 9, decision 16)
 
 ## Out of scope
 

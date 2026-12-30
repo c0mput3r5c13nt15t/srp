@@ -1,6 +1,6 @@
 # Risks and Technical Debts
 
-This chapter lists what is still open in version 1.1 and, in section 11.2, the problems that were found and fixed on the way there. Most of them come from a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0.
+This chapter lists what is still open in version 1.2 and, in section 11.2, the problems that were found and fixed on the way there. Most of them come from a code review of `main` at commit `61ce3a5`, before the refactoring for version 1.0.
 
 Priority: **P0** = fix immediately, **P1** = fix before the next release, **P2** = should fix, **P3** = nice to have.
 
@@ -16,7 +16,6 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | SEC-10 | P2 | **New clients of a shared port can be delayed.** At most 1,024 clients per shared port may be waiting to be identified, for at most 10 s each. An attacker who keeps all places busy delays new clients on this port. Established connections and other ports are not affected. | Limit unidentified clients per source address. |
 | SEC-11 | P3 | **Syslog is not encrypted.** Events contain client addresses and proxy names, and anyone on the path to the syslog server can read or forge them. The user guide recommends a server on the same host or in a trusted network. | Syslog over TLS (RFC 5425). |
 | SEC-12 | P2 | **Clients that do not read use up memory.** For every client that stops reading during a download, the gateway buffers data up to QUIC's window (1.25 MB per stream), which takes up to 3 MB of memory. With 100 such clients it used about 300 MB instead of 10 MB, with 200 about 400 to 500 MB. A tunnel allows 4,096 connections, so an attacker can exhaust the memory of a small server. | Limit connections per source address. A limit for the whole tunnel would let such clients block all others (Q-33). |
-| BUG-7 | P2 | **Large UDP datagrams are dropped.** A UDP datagram must fit into one QUIC packet (about 1,200 bytes). Larger ones are dropped; this is logged once per tunnel. | Send large datagrams over streams, or split them. |
 | BUG-8 | P2 | **No built-in reconnect.** The proxy exits with an error when the tunnel is lost and relies on systemd or Docker to restart it (chapter 9, decision 8). They cannot tell a wrong configuration from an outage, so a misconfigured proxy is restarted every 5 s, too. | Reconnect loop with increasing delays; separate exit code for configuration errors. |
 | BUG-12 | P3 | **Relative paths depend on the working directory**, not on the location of the config file. Documented in the user guide; a change would break existing setups. | Resolve paths relative to the config file in the next major version. |
 | PERF-1 | P2 | **One connection is slow over long distances.** QUIC's default window of 1.25 MB per stream limits it to about 180 Mbit/s at a round trip of 50 ms, and to more on shorter paths. Several connections together are faster. Larger windows were measured and rejected for now (chapter 9, decision 17). | Fix SEC-12 first, then use larger windows. |
@@ -54,6 +53,7 @@ The code refers to entries by ID; `TODO(<ID>)` marks open ones. When you fix an 
 | BUG-4 | P1 | The gateway checked whether a port was free, but bound it only after it had confirmed the tunnel. The bind could still fail. | The port is bound before the answer is sent. |
 | BUG-5 | P2 | Peers in the handshake could delay a shutdown of the gateway. | The handshake reacts to the shutdown signal. |
 | BUG-6 | P2 | One malformed datagram ended the whole UDP tunnel. | The datagram is logged and dropped. |
+| BUG-7 | P2 | UDP datagrams above 1,406 bytes were dropped, and temporarily above 1,154 bytes after packet loss. A WireGuard VPN with default settings connected, but transfers hung. | Large datagrams are split (chapter 9, decision 15). Tests `udp_datagrams_larger_than_a_quic_packet_arrive` and `testing/wireguard-e2e.sh`. |
 | BUG-9 | P2 | Conflicting log flags were accepted, help texts and `--version` were missing (#60). | Defined with `clap`. |
 | BUG-10 | P3 | Starting two proxies in one process caused a panic. | An installed crypto provider is kept. |
 | BUG-11 | P3 | CI uploaded a file that did not exist. | Path corrected. |

@@ -71,6 +71,10 @@ jobs:
         # Root is needed because Ubuntu's AppArmor profile blocks
         # unprivileged user namespaces; locally the script runs without it.
         run: sudo testing/netns-e2e.sh target/debug
+      - name: Install WireGuard and network tools
+        run: sudo apt-get update && sudo apt-get install -y wireguard-tools ethtool iptables
+      - name: VPN with a standard WireGuard server and client
+        run: sudo testing/wireguard-e2e.sh target/debug
 
   ansible:
     name: Ansible Playbook (lint and installation)

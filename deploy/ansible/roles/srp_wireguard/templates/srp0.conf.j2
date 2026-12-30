@@ -1,0 +1,12 @@
+# {{ ansible_managed }}
+[Interface]
+Address = {{ srp_wireguard_address }}
+ListenPort = {{ srp_wireguard_port }}
+PostUp = wg set %i private-key /etc/wireguard/srp0.key
+{% for client in srp_wireguard_clients %}
+
+[Peer]
+# {{ client.name }}
+PublicKey = {{ client.public_key }}
+AllowedIPs = {{ client.address }}/32
+{% endfor %}

@@ -28,6 +28,9 @@ Always run the playbook for **all** hosts, not with `--limit`: the gateway needs
 | `srp_gateway_bind_addr` | `srp_gateway` | no (`0.0.0.0`) | Address on which the gateway accepts tunnels |
 | `srp_gateway_bind_port` | `srp_gateway` | no (`7000`) | UDP port for the tunnels |
 | `srp_syslog` | all hosts or a single one | no | Options of the [`[syslog]` section](configuration.md#syslog-both-components-optional), e.g. `{server: "192.0.2.5:514"}` |
+| `srp_wireguard_clients` | a proxy host | no | Devices for the optional [VPN](wireguard.md#with-ansible): `name`, `public_key` and `address` of each. Installs a WireGuard server on this host. |
+| `srp_wireguard_address` | a proxy host | no (`10.8.0.1/24`) | Address of the server in the VPN, and the size of its network |
+| `srp_wireguard_port` | a proxy host | no (`51820`) | UDP port of the WireGuard server. An entry in `srp_services` must have it as `app_port`. |
 | `srp_binary_dir` | any | no (`target/release`) | Directory on your machine that contains the binaries |
 
 Each entry in `srp_services` becomes one proxy (`srp_proxy@<name>`):
@@ -50,5 +53,7 @@ The playbook does **not**:
 
 - configure firewalls: open the tunnel port (UDP) and every `expose_port` on the gateway yourself (see [Installation](installation.md#network-requirements)),
 - stop a proxy that you remove from `srp_services`. The gateway no longer accepts it, but you should disable it on its host with `sudo systemctl disable --now srp_proxy@<name>`.
+
+To remove the VPN from a host, run `sudo systemctl disable --now wg-quick@srp0` there. Removing `srp_wireguard_clients` from the inventory does not stop it.
 
 To replace a key, delete the private key in `/etc/srp/keys/` on its host, run the playbook again and restart the service on that host.

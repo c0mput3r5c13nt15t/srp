@@ -408,20 +408,17 @@ async fn proxy_fails_when_the_gateway_goes_away(protocol: Protocol) {
     );
 }
 
+/// Regression test for BUG-7: 1,452 bytes is a full packet of WireGuard with
+/// its default MTU of 1,420.
 #[tokio::test]
-async fn udp_oversized_datagram_does_not_break_the_tunnel() {
+async fn udp_datagrams_larger_than_a_quic_packet_arrive() {
     let tunnel = Tunnel::start(Protocol::Udp).await;
-    let client = UdpSocket::bind("127.0.0.1:0").await.unwrap();
 
-    // Larger than any QUIC datagram (BUG-7): dropped, but nothing else breaks.
-    client
-        .send_to(&vec![0u8; 8000], tunnel.exposed)
-        .await
-        .unwrap();
-    let answer = udp_roundtrip_from(&client, tunnel.exposed, b"still there?")
-        .await
-        .unwrap();
-    assert_eq!(answer, b"still there?");
+    for size in [1406, 1407, 1452, 9000, 65_507] {
+        let payload: Vec<u8> = (0..size).map(|i| (i % 251) as u8).collect();
+        let answer = udp_roundtrip(tunnel.exposed, &payload).await.unwrap();
+        assert!(answer == payload, "{size} bytes arrived damaged");
+    }
 
     tunnel.stop().await;
 }

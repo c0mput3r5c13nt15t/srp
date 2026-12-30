@@ -83,3 +83,19 @@ The externally reachable infrastructure used to connect internet clients to priv
 ## Private service
 
 The service running in a local or private network and not directly exposed to the internet.
+
+## MTU
+
+Maximum transmission unit: the largest packet a network path can carry, 1,500 bytes on most of the internet.
+
+## Fragment
+
+One part of a UDP datagram that is too large for a single QUIC packet. The other side of the tunnel puts the fragments together.
+
+## VPN
+
+Virtual private network: gives a user's device access to a private network through an encrypted connection.
+
+## WireGuard
+
+A widely used VPN protocol based on UDP. Its standard server and apps can be used with srp; they are not part of it.
