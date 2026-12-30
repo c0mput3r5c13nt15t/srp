@@ -62,7 +62,7 @@ Each binary is split into a library (`lib.rs`, all logic) and a thin `main.rs` (
 | `gateway_verification.rs` | `GatewayVerifier`: accepts only the gateway that holds the key from the config. |
 | `forward_tcp.rs` | Turns each QUIC stream opened by the gateway into a TCP connection to the application. |
 | `forward_udp.rs` | One UDP socket to the application per client id, closed after 120 s without traffic. |
-| `main.rs` | CLI → `ProxyConfig` → `shared::service::run(run_proxy…)`. |
+| `main.rs` | CLI → `ProxyConfig` → `shared::service::run(run_proxy…)`, on a single thread (chapter 9, decision 17). |
 
 ### Whitebox `shared`
 

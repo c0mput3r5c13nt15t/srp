@@ -62,7 +62,7 @@ Expose self-hosted apps from your home network to the internet via an external g
 | Pre-built GNU/Linux binaries | Should | ✅ CI publishes binaries for every version and every commit on `main` |
 | Resilience to network interruptions | Should | ⚠️ Partly: the proxy exits with an error and is restarted by its supervisor (systemd, Docker); no built-in reconnect (BUG-8) |
 | Low resource demand | Should | ✅ |
-| Performance comparable to rathole/frp | Should | ⚠️ Partly: 2.4 Gbit/s on a small server and 5.3 Gbit/s on a laptop, close to rathole with encryption, 55 to 76 % of frp ([benchmark](../benchmark.md)) |
+| Performance comparable to rathole/frp | Should | ⚠️ Partly: on a small server, downloads are as fast as with rathole with encryption (3.7 Gbit/s) and reach 85 % of frp, uploads (2.5 Gbit/s) reach 79 % and 61 % ([benchmark](../benchmark.md)) |
 | High test coverage | Should | ✅ 87 % of all lines (chapter 8.7); unit tests, in-process e2e tests, network-namespace and Docker e2e |
 | Run as systemd service | Should | ✅ [Guide](../user/systemd.md) with unit files |
 | Docker images | Could | ✅ Published on `ghcr.io` for every version |

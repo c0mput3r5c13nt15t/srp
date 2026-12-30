@@ -2,6 +2,10 @@
 
 Versions follow [Semantic Versioning](https://semver.org). Gateway and proxy of the same version always work together.
 
+## 1.2.0
+
+- Higher TCP throughput with less CPU time: about 80 % more for downloads and 10 % more for uploads on a server with 4 cores ([benchmark](docs/benchmark.md)). The programs are also about 25 % smaller.
+
 ## 1.1.0
 
 - Several HTTPS services can share one port: the gateway picks the proxy by the server name (SNI). New options `server_names` (proxy) and `allowed_server_names` (gateway), see the [user guide](docs/user/sni-routing.md). Update the gateway before you use `server_names`.
